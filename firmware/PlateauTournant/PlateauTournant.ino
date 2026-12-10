@@ -114,9 +114,9 @@ void tic(void*) {
   pos += sensCourant;
   if (pasRestants > 0 && --pasRestants == 0) { enMouvement = false; return; }
   // rampe douce : la période se rapproche de la cible de 2 % à chaque pas
-  uint32_t p = periode;
-  if (p > periodeCible) p = max(periodeCible, p - max<uint32_t>(1, p / 50));
-  else if (p < periodeCible) p = min(periodeCible, p + max<uint32_t>(1, p / 50));
+  uint32_t p = periode, pc = periodeCible;
+  if (p > pc) p = max<uint32_t>(pc, p - max<uint32_t>(1, p / 50));
+  else if (p < pc) p = min<uint32_t>(pc, p + max<uint32_t>(1, p / 50));
   // ralentir en fin de déplacement
   if (pasRestants > 0 && pasRestants < 150) p = max(p, (uint32_t)(R.periodeMin + (150 - pasRestants) * 12));
   periode = p;
