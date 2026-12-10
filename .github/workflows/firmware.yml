@@ -31,9 +31,21 @@ jobs:
           arduino-cli lib install "Adafruit GFX Library" "Adafruit ST7735 and ST7789 Library" "U8g2_for_Adafruit_GFX" "NimBLE-Arduino"
 
       - name: Compilation
+        id: comp
         run: |
+          set -o pipefail
           arduino-cli compile --fqbn "esp32:esp32:esp32c3:CDCOnBoot=cdc,PartitionScheme=min_spiffs" \
-            --output-dir build firmware/PlateauTournant
+            --output-dir build firmware/PlateauTournant 2>&1 | tee compilation.txt
+
+      - name: Erreurs de compilation (dans firmware/erreurs_compilation.txt)
+        if: failure() && steps.comp.outcome == 'failure'
+        run: |
+          grep -iE "error|erreur|warning: unused" -A3 compilation.txt | head -150 > firmware/erreurs_compilation.txt || true
+          tail -40 compilation.txt >> firmware/erreurs_compilation.txt
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add firmware/erreurs_compilation.txt
+          git commit -m "Erreurs de compilation [skip ci]" && git push
 
       - name: Dépôt du fichier de mise à jour
         run: |
@@ -42,6 +54,7 @@ jobs:
           printf '{\n  "version": "%s"\n}\n' "$V" > firmware/version.json
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
+          git rm -q --ignore-unmatch firmware/erreurs_compilation.txt
           git add firmware/PlateauTournant.bin firmware/version.json
           git commit -m "Programme compilé, version $V [skip ci]" || echo "Rien de nouveau"
           git push
