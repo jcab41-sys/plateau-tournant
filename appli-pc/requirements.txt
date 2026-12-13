@@ -10,3 +10,4 @@ shapely
 mapbox_earcut
 matplotlib
 networkx
+rtree

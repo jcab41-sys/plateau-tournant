@@ -56,7 +56,7 @@ jobs:
           cd appli-pc
           pyinstaller --noconfirm --windowed --name Scan3D \
             --collect-all pycolmap --collect-all open3d --collect-all onnxruntime \
-            --collect-all trimesh --collect-all shapely --collect-all mapbox_earcut \
+            --collect-all trimesh --collect-all shapely --collect-all mapbox_earcut --collect-all rtree \
             --hidden-import scipy.spatial --hidden-import networkx \
             Scan3D.py
           cp -r ../outils dist/Scan3D/outils
