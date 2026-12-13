@@ -112,11 +112,11 @@ Marquées `(*)` dans le fichier `.scad` :
 
 ![Support](boitier/images/support_telephone.png)
 
-Fichier source : `boitier/support_telephone.scad`. Pièces prêtes à imprimer dans `boitier/stl_support/` (déjà orientées, sans support) :
+Fichier source : `boitier/support_telephone.scad`. Pièces prêtes à imprimer dans `boitier/stl_support/`, déjà orientées pour la K2, **sans support** (PLA, 0,2 mm, 4 parois, 30 % ; pince et coulisseau en PETG de préférence) :
 
 | Fichier | Qté | Remarque |
 |---|---|---|
-| `pied.stl` + `couvercle_lest.stl` | 1 + 1 | remplir le pied de lest (écrous, plombs…), couvercle tenu par 4 vis M3 × 10 fraisées (auto-taraudeuses) dans les coins |
+| `pied.stl` + `couvercle_lest.stl` | 1 + 1 | le lest se met dans les 6 cases du pied ; le couvercle fait tout le dessous et se fixe avec 4 vis M3 × 10 fraisées (auto-taraudeuses) |
 | `maillon.stl` | 2 | 1, 2 ou 3 selon la longueur voulue (11 cm par maillon) |
 | `tete.stl` | 1 | |
 | `pince.stl` + `coulisseau.stl` | 1 + 1 | PETG conseillé |

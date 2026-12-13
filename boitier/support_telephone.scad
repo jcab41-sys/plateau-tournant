@@ -27,7 +27,7 @@ m5      = 5.4;   // passage vis M5
 ecrou5  = 8.3;   // écrou M5 (8 sur plats + jeu)
 tete5   = 8.4;   // tête hexagonale M5 dans la molette
 L_mail  = 110;   // entraxe d'un maillon
-b_ep    = 12;    // épaisseur des maillons
+b_ep    = art_d; // épaisseur des maillons = diamètre des articulations (impression à plat sans support)
 larg    = 2*joue + fente;   // 20.3
 
 /* [Pied] */
@@ -68,7 +68,7 @@ module maillon() {
         }
         rotate([0, 90, 0]) cylinder(d = m5, h = 40, center = true);
         translate([0, L_mail, 0]) rotate([0, 90, 0]) cylinder(d = m5, h = 40, center = true);
-        translate([-fente/2 - 0.01, L_mail - art_d/2 - 1, -art_d]) cube([fente + 0.02, art_d + 20, 2*art_d]);   // place du mâle suivant
+        translate([-fente/2 - 0.01, L_mail - 20, -art_d]) cube([fente + 0.02, 40, 2*art_d]);   // fourche : place du mâle suivant (pliage jusqu'à ~30°)
         translate([fente/2 + joue - 3.5, L_mail, 0]) rotate([0, 90, 0]) rotate(30) hexa(ecrou5, 5);
         // allègement
         translate([0, art_d/2 + 28, -b_ep]) linear_extrude(2*b_ep) hull() { circle(d = 8); translate([0, L_mail - art_d - 50]) circle(d = 8); }
@@ -91,14 +91,20 @@ module pied() {
         translate([fente/2 + joue - 3.5, 0, z_art_pied]) rotate([0, 90, 0]) rotate(30) hexa(ecrou5, 5);
         // logement du lest (par-dessous) + feuillure du couvercle
         translate([-lest[0]/2, -lest[1]/2, -0.01]) cube(lest);
-        translate([-lest[0]/2 - marge_couv, -lest[1]/2 - marge_couv, -0.01]) cube([lest[0] + 2*marge_couv, lest[1] + 2*marge_couv, 2.01]);
-        for (p = vis_couv) translate([p[0], p[1], 1]) cylinder(d = 2.5, h = 11, $fn = 20);   // avant-trous M3
+        for (p = vis_couv) translate([p[0], p[1], -1]) cylinder(d = 2.5, h = 13, $fn = 20);   // avant-trous M3
     }
+}
+module nervures_lest() {
+    // cloisons dans le logement : ponts de 40 mm au plus à l'impression, sans support
+    for (x = [-lest[0]/6, lest[0]/6]) translate([x - 1, -lest[1]/2, 0]) cube([2, lest[1], lest[2] + 0.01]);
+    translate([-lest[0]/2, -1, 0]) cube([lest[0], 2, lest[2] + 0.01]);
 }
 module couvercle_lest() {
     difference() {
-        translate([-lest[0]/2 - marge_couv + 0.2, -lest[1]/2 - marge_couv + 0.2, 0]) cube([lest[0] + 2*marge_couv - 0.4, lest[1] + 2*marge_couv - 0.4, 2]);
-        for (p = vis_couv) translate([p[0], p[1], -1]) { cylinder(d = 3.4, h = 5, $fn = 20); translate([0, 0, 1]) cylinder(d1 = 3.4, d2 = 6.6, h = 2.01, $fn = 20); }
+        // couvercle = toute la surface du pied (le pied repose dessus)
+        translate([-pied[0]/2, -pied[1]/2, 0]) minkowski() { cube([pied[0] - 10, pied[1] - 10, 1]); translate([5, 5, 0]) cylinder(r = 5, h = 1); }
+        for (p = vis_couv) translate([p[0], p[1], -1]) cylinder(d = 3.4, h = 5, $fn = 20);
+        for (p = vis_couv) translate([p[0], p[1], -0.01]) cylinder(d1 = 6.6, d2 = 3.4, h = 1.6, $fn = 20);   // fraisage côté table
     }
 }
 
@@ -167,6 +173,7 @@ module coulisseau() {
         union() {
             translate([0, rail_y[0] - 3, z_bas - rail_h - 3]) cube([lc, rail_y[1] - rail_y[0] + 6, rail_h + 6]);
             translate([0, 0, 0]) mors_u(1, false);
+            translate([-7, rail_y[0] - 3, z_bas - rail_h - 3]) cube([7 + ep_m + 3, 3.01, dos_h + 3 + rail_h + 3]);
             translate([lc/2 - 1, rail_y[1] + 3 - 0.01, z_bas - rail_h/2]) rotate([-90, 0, 0]) cylinder(d = 14, h = 5);
         }
         translate([-1, rail_y[0] - 0.3, z_bas - rail_h - 0.3]) cube([lc + 2, rail_y[1] - rail_y[0] + 0.6, rail_h + 0.6]);
@@ -189,7 +196,7 @@ module molette(h = 12) {
 //  ASSEMBLAGE (2 maillons) et pièces à imprimer
 // ------------------------------------------------------------
 if (piece == "assemblage") {
-    color("DimGray") pied();
+    color("DimGray") { pied(); nervures_lest(); }
     a0 = 55; a1 = -75;
     translate([0, 0, z_art_pied]) rotate([a0, 0, 0]) {
         color("Orange") maillon();
@@ -207,10 +214,10 @@ if (piece == "assemblage") {
         }
     }
 }
-else if (piece == "pied")            pied();
+else if (piece == "pied")            union() { pied(); nervures_lest(); }
 else if (piece == "couvercle_lest")  couvercle_lest();
-else if (piece == "maillon")         rotate([0, 90, 0]) maillon();
-else if (piece == "tete")            rotate([0, -90, 0]) tete();
+else if (piece == "maillon")         maillon();
+else if (piece == "tete")            rotate([90, 0, 0]) tete();
 else if (piece == "pince")           rotate([90, 0, 0]) pince();
 else if (piece == "coulisseau")      rotate([90, 0, 0]) coulisseau();
 else if (piece == "molette")         molette(12);
