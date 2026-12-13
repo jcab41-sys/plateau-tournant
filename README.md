@@ -108,6 +108,28 @@ Marquées `(*)` dans le fichier `.scad` :
 - potentiomètre : diamètre du filetage (trou de 7,4 mm prévu pour un M7) et nombre de dents de la tige (18)
 - contacts de l'accu : fentes de 0,9 × 12,6 mm aux deux bouts du logement
 
+## Support de téléphone à bras articulé (Honor 8X)
+
+![Support](boitier/images/support_telephone.png)
+
+Fichier source : `boitier/support_telephone.scad`. Pièces prêtes à imprimer dans `boitier/stl_support/` (déjà orientées, sans support) :
+
+| Fichier | Qté | Remarque |
+|---|---|---|
+| `pied.stl` + `couvercle_lest.stl` | 1 + 1 | remplir le pied de lest (écrous, plombs…), 4 vis M3 × 8 |
+| `maillon.stl` | 2 | 1, 2 ou 3 selon la longueur voulue (11 cm par maillon) |
+| `tete.stl` | 1 | |
+| `pince.stl` + `coulisseau.stl` | 1 + 1 | PETG conseillé |
+| `molette.stl` | 5 | une par vis (une de plus par maillon ajouté) |
+
+Visserie (avec 2 maillons) : 4 vis M5 × 25 à tête hexagonale (3 articulations + rotation de la pince), 1 vis M5 × 12, 5 écrous M5.
+Chaque tête de vis s'enfonce dans une molette. Les écrous se glissent dans les hexagones des joues, de la pince et du coulisseau.
+
+- Le téléphone se tient par ses **2 petits côtés** : aucune touche n'est pressée, et les prises du bas restent libres.
+- **Appareil photo côté coulisseau**, en haut : de ce côté, le dos du mors ne monte que de 26 mm.
+- La pince tourne sur la tête : paysage ou portrait.
+- Cotes du Honor 8X prises chez le constructeur (160,4 × 76,6 × 7,8 mm) : à vérifier avant d'imprimer (`tel_l`, `tel_h`, `tel_e`).
+
 ## Licence
 
 CC BY-NC 4.0
