@@ -1,0 +1,18 @@
+Test Windows du 2026-12-13 18:24 UTC (objet attendu : 76 x 56 x 100 mm)
+48 photos préparées (1200 x 900 pixels).
+Détourage fait : l'objet et le plateau occupent 20 % de l'image en moyenne.
+Recherche des points de repère sur chaque photo…
+Comparaison des photos deux à deux…
+Calcul de la position du téléphone pour chaque photo…
+48 photos sur 48 placées, 18441 points de repère.
+Correction de la déformation de l'objectif…
+> InterfaceCOLMAP.exe -i resultat_test\travail\dense -o resultat_test\travail\scene.mvs --image-folder resultat_test\travail\dense\images -w resultat_test\travail
+Traceback (most recent call last):
+  File "Scan3D.py", line 22, in test
+  File "scan3d\moteur.py", line 389, in executer
+  File "scan3d\moteur.py", line 226, in nuage_dense
+  File "scan3d\moteur.py", line 101, in lancer
+RuntimeError: InterfaceCOLMAP.exe s'est arrêté (code 1) :
+
+
+ECHEC
