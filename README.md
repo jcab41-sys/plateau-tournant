@@ -30,6 +30,7 @@ Il déclenche lui-même l'appareil photo du téléphone en **Bluetooth**. Les r�
 | `cage.stl` | 1 | à plat, 0,2 mm |
 | `couronne.stl` | 1 | PETG conseillé, 100 % de remplissage |
 | `pignon.stl` | 1 | PETG conseillé, 100 % de remplissage |
+| `cache.stl` | 1 | cache de la couronne et du pignon, tel quel (fond sur le plateau), PLA 20 % |
 | `bouchon.stl` | 1 | couvre la tête de la vis M8 |
 | `bouton.stl` + `bouton_repere.stl` | 1 | 2 couleurs : charger les deux fichiers ensemble (le trait repère est en blanc) |
 
@@ -55,10 +56,11 @@ Le fichier source `boitier/plateau_tournant.scad` (OpenSCAD) est entièrement r�
 4. **Plateau** : passer la vis M8 par le dessus (tête dans l'hexagone), la faire descendre à travers le roulement, puis visser la couronne dessous **en la tournant à la main**.
    Serrer juste assez pour qu'il n'y ait plus de jeu en soulevant le bord du plateau, mais qu'il tourne encore librement. L'écrou Nylstop tient le réglage.
 5. Coller le **bouchon** sur la tête de vis.
-6. **Moteur** : enfoncer le pignon sur l'axe (méplats), puis visser les pattes du moteur sous le support (2 vis M3 × 8). Le pignon s'engrène avec la couronne.
-7. **Façade** : clipser l'écran (vitre contre la façade, nappe à gauche), coller la touche TTP223 dans sa poche (peau de 1 mm), monter l'interrupteur et le potentiomètre, puis le bouton.
-8. **Fond** : coller les cartes dans leurs emplacements, câbler, puis visser le fond (4 vis).
-9. **Accu** : par la trappe du dessous, + côté contact plat.
+6. **Cache** : le pousser par-dessous sur la couronne, ses 4 pattes fendues s'enfoncent sur les nervures du pont. Il protège la couronne et le pignon des fils.
+7. **Moteur** (après le cache) : enfoncer le pignon sur l'axe (méplats), puis visser les pattes du moteur sous le support (2 vis M3 × 8). Le pignon s'engrène avec la couronne.
+8. **Façade** : clipser l'écran (vitre contre la façade, nappe à gauche), coller la touche TTP223 dans sa poche (peau de 1 mm), monter l'interrupteur et le potentiomètre, puis le bouton.
+9. **Fond** : coller les cartes dans leurs emplacements, câbler, puis visser le fond (4 vis).
+10. **Accu** : par la trappe du dessous, + côté contact plat.
 
 ## Câblage
 

@@ -12,7 +12,7 @@
 //  (*) = cote non mesurée, à vérifier au pied à coulisse avant d'imprimer
 // ============================================================
 
-piece = "assemblage"; // [assemblage, socle, plateau, cage, couronne, pignon, fond, trappe, bouchon, bouton, coupe]
+piece = "assemblage"; // [assemblage, socle, plateau, cage, couronne, pignon, fond, trappe, cache, bouchon, bouton, coupe]
 
 $fn = 96;
 
@@ -375,6 +375,47 @@ module bouton(couleur = "corps") {
 }
 
 // ------------------------------------------------------------
+//  CACHE de la couronne et du pignon (évite que les fils s'y prennent)
+//  Se clipse sur 4 nervures sous le pont. À monter APRÈS le plateau + couronne,
+//  et AVANT le moteur. S'imprime tel quel (fond sur le plateau de la K2).
+// ------------------------------------------------------------
+cache_ep     = 1.6;               // parois
+cache_r      = 44;                // rayon intérieur autour de la couronne (Ø82)
+cache_z_bas  = 28.5;              // dessous du fond du cache (l'écrou descend à 31)
+cache_z_haut = H - pont_ep - 0.5; // 0,5 mm sous le pont
+cache_nerv   = [0, 180, 210, 330];// nervures où il se clipse
+module cache_couronne() {
+    zf = cache_z_bas + 1.8;       // dessus du fond
+    xb = 24;                      // flancs du support moteur (x = ±21 à ±24)
+    difference() {
+        union() {
+            // fond
+            translate([0, 0, cache_z_bas]) cylinder(r = cache_r + cache_ep, h = 1.8, $fn = 180);
+            // paroi ronde (ouverte côté moteur)
+            translate([0, 0, cache_z_bas]) linear_extrude(cache_z_haut - cache_z_bas) difference() {
+                circle(r = cache_r + cache_ep, $fn = 180);
+                circle(r = cache_r, $fn = 180);
+                translate([-xb, 0]) square([2*xb, 100]);
+            }
+            // joues le long du support moteur, jusqu'au fond du support
+            for (sx = [-1, 1]) translate([sx > 0 ? xb : -xb - cache_ep, sqrt(pow(cache_r, 2) - xb*xb) - 1, cache_z_bas])
+                cube([cache_ep, entraxe + 22 + cache_ep - sqrt(pow(cache_r, 2) - xb*xb) + 1, cache_z_haut - cache_z_bas]);
+            // paroi du fond, au-dessus de la plaque du support moteur
+            translate([-xb - cache_ep, entraxe + 20.2, mot_face + 3.1]) cube([2*xb + 2*cache_ep, cache_ep, cache_z_haut - mot_face - 3.1]);
+            // pattes qui se clipsent sur les nervures
+            for (a = cache_nerv) rotate(a) translate([cache_r, -4.5, cache_z_haut - 6.5]) cube([18, 9, 6.5]);
+        }
+        // passage de la vis M8 (qui tourne) et du corps du moteur
+        translate([0, 0, cache_z_bas - 1]) cylinder(d = 16, h = 5);
+        translate([mot_xy[0], mot_xy[1], cache_z_bas - 1]) cylinder(r = mot_corps_d/2 + 1.5, h = mot_face - cache_z_bas + 1.2);
+        // fentes des nervures (2,4 mm + 0,15 de jeu), ouvertes vers le haut
+        for (a = cache_nerv) rotate(a) translate([cache_r + 1, -1.275, cache_z_haut - 6.6]) cube([20, 2.55, 8]);
+        // petites ouvertures d'aération / de contrôle de la couronne
+        for (k = [0:5]) rotate(k*60 - 90 + 30) translate([24, 0, cache_z_bas - 1]) cylinder(d = 8, h = 4);
+    }
+}
+
+// ------------------------------------------------------------
 //  FANTÔMES (pour l'assemblage et la vérification)
 // ------------------------------------------------------------
 module fantome_moteur() {
@@ -422,6 +463,7 @@ if (piece == "assemblage") {
     color("DimGray") trappe();
     color("White") translate([0, 0, z_plateau + plateau_ep - bouchon_h]) bouchon();
     color("Silver") fantome_billes();
+    color("Orange", 0.8) cache_couronne();
     color("Gold") fantome_moteur();
     color("Silver") fantome_vis();
     color("Green") fantome_cartes();
@@ -440,6 +482,8 @@ else if (piece == "couronne") translate([0, 0, -cour_z0]) couronne();
 else if (piece == "pignon")   translate([-axe_xy[0], -axe_xy[1], -(cour_z0 + pignon_jeu_bas)]) pignon();
 else if (piece == "fond")     fond();
 else if (piece == "trappe")   trappe();
+else if (piece == "cache")    translate([0, 0, -cache_z_bas]) cache_couronne();
+else if (piece == "cache_pos") cache_couronne();
 else if (piece == "bouchon")  bouchon();
 else if (piece == "bouton")   bouton("corps");
 else if (piece == "bouton_repere") bouton("repere");
