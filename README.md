@@ -116,7 +116,7 @@ Fichier source : `boitier/support_telephone.scad`. Pièces prêtes à imprimer d
 
 | Fichier | Qté | Remarque |
 |---|---|---|
-| `pied.stl` + `couvercle_lest.stl` | 1 + 1 | remplir le pied de lest (écrous, plombs…), 4 vis M3 × 8 |
+| `pied.stl` + `couvercle_lest.stl` | 1 + 1 | remplir le pied de lest (écrous, plombs…), couvercle tenu par 4 vis M3 × 10 fraisées (auto-taraudeuses) dans les coins |
 | `maillon.stl` | 2 | 1, 2 ou 3 selon la longueur voulue (11 cm par maillon) |
 | `tete.stl` | 1 | |
 | `pince.stl` + `coulisseau.stl` | 1 + 1 | PETG conseillé |

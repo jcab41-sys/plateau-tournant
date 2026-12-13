@@ -33,6 +33,8 @@ larg    = 2*joue + fente;   // 20.3
 /* [Pied] */
 pied  = [150, 110, 18];
 lest  = [126, 86, 13];
+marge_couv = 9;    // le couvercle déborde de 9 mm autour du logement : place pour les vis
+vis_couv = [for (sx = [-1, 1], sy = [-1, 1]) [sx*(lest[0]/2 + 4.5), sy*(lest[1]/2 + 4.5)]];
 
 module hexa(sp, h) cylinder(d = sp/cos(30), h = h, $fn = 6);
 
@@ -89,14 +91,14 @@ module pied() {
         translate([fente/2 + joue - 3.5, 0, z_art_pied]) rotate([0, 90, 0]) rotate(30) hexa(ecrou5, 5);
         // logement du lest (par-dessous) + feuillure du couvercle
         translate([-lest[0]/2, -lest[1]/2, -0.01]) cube(lest);
-        translate([-lest[0]/2 - 3, -lest[1]/2 - 3, -0.01]) cube([lest[0] + 6, lest[1] + 6, 2.01]);
-        for (p = [[-1, -1], [1, -1], [-1, 1], [1, 1]]) translate([p[0]*(lest[0]/2 + 7), p[1]*(lest[1]/2 + 7) * 0.6, -1]) cylinder(d = 2.5, h = 12, $fn = 20);
+        translate([-lest[0]/2 - marge_couv, -lest[1]/2 - marge_couv, -0.01]) cube([lest[0] + 2*marge_couv, lest[1] + 2*marge_couv, 2.01]);
+        for (p = vis_couv) translate([p[0], p[1], 1]) cylinder(d = 2.5, h = 11, $fn = 20);   // avant-trous M3
     }
 }
 module couvercle_lest() {
     difference() {
-        translate([-lest[0]/2 - 2.8, -lest[1]/2 - 2.8, 0]) cube([lest[0] + 5.6, lest[1] + 5.6, 2]);
-        for (p = [[-1, -1], [1, -1], [-1, 1], [1, 1]]) translate([p[0]*(lest[0]/2 + 7), p[1]*(lest[1]/2 + 7) * 0.6, -1]) cylinder(d = 3.4, h = 5, $fn = 20);
+        translate([-lest[0]/2 - marge_couv + 0.2, -lest[1]/2 - marge_couv + 0.2, 0]) cube([lest[0] + 2*marge_couv - 0.4, lest[1] + 2*marge_couv - 0.4, 2]);
+        for (p = vis_couv) translate([p[0], p[1], -1]) { cylinder(d = 3.4, h = 5, $fn = 20); translate([0, 0, 1]) cylinder(d1 = 3.4, d2 = 6.6, h = 2.01, $fn = 20); }
     }
 }
 
