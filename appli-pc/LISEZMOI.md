@@ -25,6 +25,10 @@ Le dossier `outils` doit rester à côté de `Scan3D.exe` (détourage U2Net et O
   Les objets brillants, transparents ou tout lisses (une seule couleur, sans motif) se numérisent mal :
   un voile de talc ou de spray mat les rend possibles.
 
+- **Objet sombre, brillant ou sans motif** : imprime `tapis/tapis_de_scan_A4.pdf` à 100 %
+  (la règle doit mesurer 100 mm), découpe le disque et pose-le sur le plateau, l'objet au centre.
+  Il tourne avec l'objet et donne à l'appli des milliers de points de repère.
+
 Puis copie les photos de la séance du téléphone (DCIM › Camera) dans un dossier vide du PC.
 
 ## 2. Calcul 3D
