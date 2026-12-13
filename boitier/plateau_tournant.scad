@@ -52,7 +52,8 @@ mod = 1;
 z_couronne = 80;  z_pignon = 20;  // rapport 1:4
 entraxe = mod*(z_couronne + z_pignon)/2;  // 50
 cour_z0 = 34;  cour_h = 8;        // couronne de z = 34 à 42 (sous le roulement)
-jeu_dents = 0.12;
+jeu_dents = 0.45;     // jeu entre les dents (impression FDM)
+pointe_moins = 0.3;   // pointes des dents raccourcies (ne touchent pas le fond des creux)
 
 /* [Moteur 28BYJ-48] */
 mot_corps_d = 28;     //      corps
@@ -111,7 +112,7 @@ module tore(R, r, z) { translate([0, 0, z]) rotate_extrude($fn = 240) translate(
 
 function inv(a) = tan(a) - a*PI/180;   // involute (a en degrés)
 module engrenage2d(m, z, jeu = 0) {
-    pa = 20; rp = m*z/2; rb = rp*cos(pa); ra = rp + m; rf = rp - 1.25*m;
+    pa = 20; rp = m*z/2; rb = rp*cos(pa); ra = rp + m - pointe_moins; rf = rp - 1.25*m;
     demi = 90/z + inv(pa)*180/PI - (jeu/2)/rp*180/PI;   // demi-épaisseur angulaire au cercle de base (deg)
     rs = [for (i = [0:10]) max(rb, rf) + (ra - max(rb, rf))*i/10];
     th = function(r) demi - inv(acos(rb/r))*180/PI;
