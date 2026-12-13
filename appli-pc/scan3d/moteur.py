@@ -23,6 +23,19 @@ QUALITES = {
 }
 
 
+def heure_photo(im, chemin):
+    """Heure de prise de vue (secondes), d'après les données EXIF (None si absente)."""
+    import datetime
+    try:
+        ex = im.getexif()
+        t = ex.get_ifd(0x8769).get(36867) or ex.get(306)
+        if t:
+            return datetime.datetime.strptime(str(t).strip()[:19], "%Y:%m:%d %H:%M:%S").timestamp()
+    except Exception:
+        pass
+    return None
+
+
 class Annule(Exception):
     pass
 
@@ -108,9 +121,12 @@ class Numerisation:
         dest = self.chemin("images")
         os.makedirs(dest, exist_ok=True)
         self.noms = []
+        self.heures = []
         for i, n in enumerate(noms):
             self.verifier()
-            im = ImageOps.exif_transpose(Image.open(os.path.join(self.photos, n))).convert("RGB")
+            brute = Image.open(os.path.join(self.photos, n))
+            self.heures.append(heure_photo(brute, os.path.join(self.photos, n)))
+            im = ImageOps.exif_transpose(brute).convert("RGB")
             s = self.q["taille"] / max(im.size)
             if s < 1:
                 im = im.resize((round(im.width * s), round(im.height * s)), Image.LANCZOS)
@@ -133,6 +149,7 @@ class Numerisation:
         os.makedirs(dmi, exist_ok=True)
         moy, ect = np.array([0.485, 0.456, 0.406], np.float32), np.array([0.229, 0.224, 0.225], np.float32)
         surfaces = []
+        objets, vignettes = [], []
         for i, nom in enumerate(self.noms):
             self.verifier()
             bgr = cv2.imread(self.chemin("images", nom))
@@ -148,20 +165,81 @@ class Numerisation:
             if n > 1:
                 gros = st[1:, cv2.CC_STAT_AREA].max()
                 garde[1:] = (st[1:, cv2.CC_STAT_AREA] > 0.05 * gros).astype(np.uint8)
-            m = garde[lab]
-            k = max(3, rgb.shape[1] // 250)
+            objets.append(garde[lab])
+            v = cv2.resize(bgr, (320, round(320 * bgr.shape[0] / bgr.shape[1])), interpolation=cv2.INTER_AREA)
+            vignettes.append(cv2.GaussianBlur(v, (5, 5), 0).astype(np.float32))
+            self.avancement(1, 0.8 * (i + 1) / len(self.noms))
+
+        tournants = self.parties_tournantes(vignettes, objets)
+        for i, nom in enumerate(self.noms):
+            self.verifier()
+            bgr = cv2.imread(self.chemin("images", nom))
+            m = objets[i]
+            k = max(3, bgr.shape[1] // 250)
             noyau = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))
-            # masque des points de repère : un peu rentré (pas de points sur le contour)
-            cv2.imwrite(os.path.join(dm, nom + ".png"), cv2.erode(m, noyau) * 255)
-            # photo masquée pour le nuage dense : un peu élargie
+            # masque des points de repère : l'objet + ce qui tourne avec lui (plateau, tapis),
+            # un peu rentré pour ne pas prendre de points sur le contour
+            reperes = m
+            if tournants[i] is not None:
+                t = cv2.resize(tournants[i], (bgr.shape[1], bgr.shape[0]), interpolation=cv2.INTER_NEAREST)
+                reperes = np.maximum(m, t)
+            cv2.imwrite(os.path.join(dm, nom + ".png"), cv2.erode(reperes, noyau) * 255)
+            # photo masquée pour le nuage dense : l'objet seul, un peu élargi
             large = cv2.dilate(m, noyau)
             cv2.imwrite(os.path.join(dmi, nom), bgr * large[:, :, None], [cv2.IMWRITE_JPEG_QUALITY, 95])
             surfaces.append(m.mean())
-            self.avancement(1, (i + 1) / len(self.noms))
+            self.avancement(1, 0.8 + 0.2 * (i + 1) / len(self.noms))
         s = np.median(surfaces)
         self.journal(f"Détourage fait : l'objet et le plateau occupent {s * 100:.0f} % de l'image en moyenne.")
         if s < 0.03:
             self.journal("Attention : l'objet paraît très petit sur les photos. Rapproche le téléphone.")
+
+    def parties_tournantes(self, vign, objets):
+        """Repère, passe par passe, ce qui bouge d'une photo à l'autre (le plateau et ce qui est posé dessus).
+        Ce qui ne bouge pas est la pièce derrière : on le cache."""
+        n = len(vign)
+        res = [None] * n
+        if n < 6:
+            return res
+        h, w = vign[0].shape[:2]
+        petits = [cv2.resize(o, (w, h), interpolation=cv2.INTER_NEAREST) for o in objets]
+        # 1. découpage en passes : le fond change d'un coup quand le téléphone a été déplacé
+        d = []
+        for i in range(n - 1):
+            fond = (petits[i] == 0) & (petits[i + 1] == 0)
+            d.append(float(np.abs(vign[i] - vign[i + 1]).max(2)[fond].mean()) if fond.any() else 0.0)
+        d = np.array(d)
+        heures = getattr(self, "heures", None)
+        if heures and len(heures) == n and all(h is not None for h in heures):
+            # d'après l'heure des photos : une pause nette = on a déplacé le téléphone
+            ecarts = np.diff(np.array(heures))
+            seuil = max(3 * np.median(ecarts), 8.0)
+            coupes = [0] + [i + 1 for i in range(n - 1) if ecarts[i] > seuil] + [n]
+        else:
+            seuil = max(4 * np.median(d), 6.0)
+            coupes = [0] + [i + 1 for i in range(n - 1) if d[i] > seuil] + [n]
+        passes = [(a, b) for a, b in zip(coupes[:-1], coupes[1:])]
+        self.journal(f"{len(passes)} passe(s) repérée(s) : " + ", ".join(str(b - a) for a, b in passes) + " photos.")
+        # 2. dans chaque passe : différence avec l'image médiane (= la pièce immobile)
+        for a, b in passes:
+            if b - a < 6:
+                continue
+            groupe = vign[a:b]
+            lum = np.array([g.mean() for g in groupe])
+            groupe = [g * (lum.mean() / max(l, 1)) for g, l in zip(groupe, lum)]   # exposition qui varie
+            med = np.median(np.stack(groupe), 0)
+            for j, g in enumerate(groupe):
+                bouge = (np.abs(g - med).max(2) > 18).astype(np.uint8)
+                bouge = cv2.morphologyEx(bouge, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+                bouge = cv2.morphologyEx(bouge, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+                if bouge.mean() > 0.6:      # presque tout bouge : téléphone qui a bougé, on ne s'y fie pas
+                    continue
+                # le plateau est sous l'objet : on ignore ce qui bouge plus haut (reflets, fond qui tremble)
+                ys = np.where(petits[a + j].any(1))[0]
+                if len(ys):
+                    bouge[: int(ys[0] + 0.6 * (ys[-1] - ys[0]))] = 0
+                res[a + j] = cv2.dilate(bouge, np.ones((5, 5), np.uint8))
+        return res
 
     # ------------------------------------------------------------ 3. positions (COLMAP)
     def positions(self):
