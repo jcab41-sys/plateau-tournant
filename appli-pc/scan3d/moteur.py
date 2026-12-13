@@ -51,8 +51,8 @@ def chercher_modele():
 
 class Numerisation:
     def __init__(self, photos, travail, qualite="Normal", journal=print, avancement=None):
-        self.photos = photos
-        self.travail = travail
+        self.photos = os.path.abspath(photos)
+        self.travail = os.path.abspath(travail)
         self.q = QUALITES[qualite]
         self.journal = journal
         self.avancement = avancement or (lambda etape, frac: None)
