@@ -130,6 +130,13 @@ Chaque tête de vis s'enfonce dans une molette. Les écrous se glissent dans les
 - La pince tourne sur la tête : paysage ou portrait.
 - Cotes du Honor 8X prises chez le constructeur (160,4 × 76,6 × 7,8 mm) : à vérifier avant d'imprimer (`tel_l`, `tel_h`, `tel_e`).
 
+## Appli PC de numérisation 3D (dossier `appli-pc`)
+
+Appli Windows **Scan 3D Plateau** : elle pilote le plateau par le Wi-Fi pour les tours de photos,
+puis transforme les photos en modèle 3D imprimable (STL posé à plat, à la bonne taille).
+Calcul sur le processeur, sans carte NVIDIA. À télécharger dans **Releases** (`Scan3D_Plateau_Windows.zip`).
+Mode d'emploi : [appli-pc/LISEZMOI.md](appli-pc/LISEZMOI.md).
+
 ## Licence
 
 CC BY-NC 4.0

@@ -24,6 +24,16 @@ def dossier_donnees():
     return d
 
 
+def apercu(chemin, faces=8000):
+    """Modèle allégé pour l'affichage."""
+    import numpy as np, trimesh, open3d as o3d
+    m = o3d.io.read_triangle_mesh(chemin)
+    if len(m.triangles) > faces:
+        m = m.simplify_quadric_decimation(faces)
+    m.compute_triangle_normals()
+    return trimesh.Trimesh(np.asarray(m.vertices), np.asarray(m.triangles), process=False)
+
+
 def ouvrir(chemin):
     if os.name == "nt":
         os.startfile(chemin)
@@ -338,12 +348,7 @@ class Appli(tk.Tk):
         from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
         from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
-        tm = trimesh.load(os.path.join(self.travail, "modele_brut.ply"), force="mesh", process=False)
-        if len(tm.faces) > 6000:
-            try:
-                tm = tm.simplify_quadric_decimation(face_count=6000)
-            except Exception:
-                tm = tm.submesh([np.random.default_rng(0).choice(len(tm.faces), 6000, replace=False)], append=True)
+        tm = apercu(os.path.join(self.travail, "modele_brut.ply"))
         info = json.load(open(os.path.join(self.travail, "modele.json")))
         self.info = info
         self.l_res.config(text="Modèle prêt" + ("" if info["etanche"] else " (surface pas complètement fermée)") +
