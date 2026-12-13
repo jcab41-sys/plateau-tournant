@@ -51,10 +51,11 @@ jobs:
         run: |
           V=$(grep -oP '#define VERSION "\K[^"]+' firmware/PlateauTournant/PlateauTournant.ino)
           cp build/PlateauTournant.ino.bin firmware/PlateauTournant.bin
+          cp build/PlateauTournant.ino.merged.bin firmware/PlateauTournant_complet.bin
           printf '{\n  "version": "%s"\n}\n' "$V" > firmware/version.json
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git rm -q --ignore-unmatch firmware/erreurs_compilation.txt
-          git add firmware/PlateauTournant.bin firmware/version.json
+          git add firmware/PlateauTournant.bin firmware/PlateauTournant_complet.bin firmware/version.json
           git commit -m "Programme compilé, version $V [skip ci]" || echo "Rien de nouveau"
           git push
