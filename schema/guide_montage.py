@@ -351,25 +351,52 @@ p.fin(
 
 # ======================================================================= 9 : pont diviseur
 p = Page(9, "Mesure de l'accu (facultatif)")
-esp(p, 520, 150)
-p.deja(60, 520, 240, 110, "Interrupteur → MT3608 VIN+ (étape 2)")
-p.pins["X.v"] = (300, 560)
-p.raw('<rect x="380" y="430" width="16" height="60" fill="#e8d9a8" stroke="#222"/>'); p.t(370, 465, "100 kΩ", 12, "#222", "end")
-p.raw('<rect x="380" y="270" width="16" height="60" fill="#e8d9a8" stroke="#222"/>'); p.t(370, 305, "100 kΩ", 12, "#222", "end")
-p.fil(["X.v", (388, 560), (388, 490)], "rouge")
-p.fil([(388, 430), (388, 380), (460, 380), (460, p.pins["E.1"][1]), "E.1"], "cyan", txt="GPIO1")
-p.fil([(388, 380), (388, 330)], "cyan", 3)
-p.fil([(388, 270), (388, 230), (460, 230), (460, p.pins["E.GND"][1]), "E.GND"], "noir")
+# ce qui est déjà monté (étape 2) : on ne débranche RIEN
+p.raw('<rect x="40" y="150" width="90" height="110" rx="8" fill="#333" stroke="#222"/>')
+p.t(85, 195, "MARCHE", 13, "#fff", "middle", True); p.t(85, 215, "interrupteur", 10, "#ddd", "middle")
+p.raw('<rect x="80" y="260" width="10" height="16" fill="#c0a060" stroke="#222"/>'); p.t(60, 300, "patte 2", 11, "#444", "middle")
+p.comp("M", 300, 150, 200, 150, "#5c2a1f", "MT3608", "(étape 2)", ["VIN+", "VIN-"], "g", 50, dep=210)
+p.fil([(85, 276), (85, 330), (230, 330), (230, 210), "M.VIN+"], "rouge")
+p.t(150, 352, "fil rouge déjà posé à l'étape 2 : on le laisse", 12, "#666", "middle", it=True)
+# point A = la pastille VIN+
+x, y = p.pins["M.VIN+"]
+p.raw(f'<circle cx="{x}" cy="{y}" r="16" fill="none" stroke="#c0392b" stroke-width="4"/>')
+p.t(x - 22, y - 22, "A", 24, "#c0392b", "end", True)
+p.t(40, 120, "A = la pastille VIN+ du MT3608 : on y soude un 2e fil, à côté de celui qui y est déjà.", 14, "#c0392b", b=True)
+# chaîne verticale : A -> R1 -> B -> R2 -> C (GND)
+X = 300
+p.fil([(x, y), (x - 12, y + 12), (x - 12, 380), (X, 380), (X, 410)], "rouge", txt="2e fil")
+p.raw(f'<rect x="{X - 10}" y="410" width="20" height="70" fill="#e8d9a8" stroke="#222" stroke-width="1.5"/>')
+for k in range(3): p.raw(f'<rect x="{X - 10}" y="{425 + k * 14}" width="20" height="5" fill="{["#8b4513", "#111", "#e3c800"][k]}"/>')
+p.t(X + 22, 450, "R1 = 100 kΩ", 14, "#222", b=True)
+p.fil([(X, 480), (X, 540)], "cyan", 3)
+p.raw(f'<circle cx="{X}" cy="540" r="16" fill="none" stroke="#17becf" stroke-width="4"/>')
+p.t(X - 30, 547, "B", 22, "#17becf", "end", True)
+p.fil([(X, 540), (560, 540)], "cyan", txt="GPIO1")
+p.raw('<rect x="560" y="515" width="170" height="50" rx="8" fill="#1f3b5c"/>'); p.t(645, 546, "ESP32 : broche 1", 14, "#fff", "middle", True)
+p.fil([(X, 540), (X, 590)], "cyan", 3)
+p.raw(f'<rect x="{X - 10}" y="590" width="20" height="70" fill="#e8d9a8" stroke="#222" stroke-width="1.5"/>')
+for k in range(3): p.raw(f'<rect x="{X - 10}" y="{605 + k * 14}" width="20" height="5" fill="{["#8b4513", "#111", "#e3c800"][k]}"/>')
+p.t(X + 22, 630, "R2 = 100 kΩ", 14, "#222", b=True)
+p.fil([(X, 660), (X, 720)], "noir")
+p.raw(f'<circle cx="{X}" cy="720" r="16" fill="none" stroke="#111" stroke-width="4"/>')
+p.t(X - 30, 727, "C", 22, "#111", "end", True)
+p.raw(f'<rect x="{X + 30}" y="708" width="150" height="26" rx="5" fill="#111"/>'); p.t(X + 105, 726, "GND commun", 13, "#fff", "middle", True)
+p.fil([(X, 720), (X + 30, 720)], "noir", 3)
+p.t(40, 800, "Les 2 résistances sont en série (bout à bout). Le fil vers l'ESP32 part de leur point de jonction B.", 13, "#333", b=True)
 p.fin(
-    ["Souder 2 résistances de 100 kΩ bout à bout.",
-     "Un bout → VIN+ du MT3608 (après l'interrupteur, fil rouge).",
-     "Le point du milieu → GPIO 1.",
-     "L'autre bout → GND commun.",
-     "Isoler avec de la gaine thermo."],
-    ["Deux résistances de MÊME valeur : le programme compte 2 fois la tension lue.",
-     "Ne jamais relier GPIO 1 directement à l'accu (4,2 V) : l'ESP32 ne supporte que 3,3 V."],
-    ["Une petite pile s'affiche en haut à droite de l'écran, et « Accu … % » sur la page web.",
-     "Sans ce montage, la page web affiche « USB » à la place : tout le reste marche."])
+    ["Ne débranche rien : le fil interrupteur → VIN+ reste en place.",
+     "Point A : souder un 2e fil sur la pastille VIN+ du MT3608 (en plus de celui qui y est déjà).",
+     "Ce fil → une patte de R1.",
+     "Point B : l'autre patte de R1 est soudée à une patte de R2, et on y soude aussi un fil vers la broche 1 de l'ESP32.",
+     "Point C : l'autre patte de R2 → GND commun.",
+     "Isoler le tout avec de la gaine thermo."],
+    ["Les résistances n'ont pas de sens : on peut les tourner comme on veut.",
+     "Code couleur d'une 100 kΩ : marron, noir, jaune (puis or ou marron).",
+     "Ne jamais relier la broche 1 directement au point A : l'ESP32 ne supporte que 3,3 V."],
+    ["Multimètre entre B et GND : environ la moitié de la tension de l'accu (1,6 à 2,1 V), interrupteur sur MARCHE.",
+     "Une petite pile s'affiche en haut à droite de l'écran, et « Accu … % » sur la page web.",
+     "Sans ce montage, la page web affiche « USB » : tout le reste marche."])
 
 # ======================================================================= 10 : vérifications finales
 p = Page(10, "Rangement, fermeture et premier essai complet")
