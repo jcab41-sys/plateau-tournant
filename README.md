@@ -66,6 +66,8 @@ Le fichier source `boitier/plateau_tournant.scad` (OpenSCAD) est entièrement r�
 
 ⚠ **Régler le MT3608 sur 5,0 V au multimètre avant de brancher l'ESP32 et le moteur.**
 
+Guide de montage pas à pas (une page par étape, avec dessin, polarités et test) : [schema/guide_montage_electronique.pdf](schema/guide_montage_electronique.pdf)
+
 ## Programme
 
 Le premier envoi se fait par le câble USB-C (trou à l'arrière du socle), avec l'Arduino IDE :
