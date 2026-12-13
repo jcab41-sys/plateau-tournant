@@ -20,7 +20,7 @@
                   "U8g2_for_Adafruit_GFX" (olikraus), "NimBLE-Arduino" (h2zero, 2.x)
 */
 
-#define VERSION "1.1.1"
+#define VERSION "1.1.2"
 
 #include <Arduino.h>
 #include <WiFi.h>
@@ -370,8 +370,8 @@ void dessiner() {
 
   // pied : réseau
   cv.drawFastHLine(0, 114, 160, C_GRIS);
-  if (WiFi.status() == WL_CONNECTED) snprintf(b, sizeof b, "%s   plateau.local", WiFi.localIP().toString().c_str());
-  else snprintf(b, sizeof b, "Wi-Fi PlateauTournant  192.168.4.1");
+  if (WiFi.status() == WL_CONNECTED) snprintf(b, sizeof b, "%s  plateau.local", WiFi.localIP().toString().c_str());
+  else snprintf(b, sizeof b, "PlateauTournant 192.168.4.1");
   texte(80, 125, b, u8g2_font_5x8_tf, C_GRIS, true);
   tft.drawRGBBitmap(0, 0, cv.getBuffer(), 160, 128);
 }
