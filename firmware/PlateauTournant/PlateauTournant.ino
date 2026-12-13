@@ -20,7 +20,7 @@
                   "U8g2_for_Adafruit_GFX" (olikraus), "NimBLE-Arduino" (h2zero, 2.x)
 */
 
-#define VERSION "1.1.0"
+#define VERSION "1.1.1"
 
 #include <Arduino.h>
 #include <WiFi.h>
@@ -497,6 +497,7 @@ void webDemarrer() {
 
 void wifiDemarrer() {
   WiFi.mode(WIFI_STA);
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);     // indispensable sur beaucoup d'ESP32-C3 SuperMini (antenne)
   if (R.ssid.length()) {
     WiFi.begin(R.ssid.c_str(), R.mdp.c_str());
     uint32_t t = millis();
@@ -505,6 +506,7 @@ void wifiDemarrer() {
   if (WiFi.status() != WL_CONNECTED) {                         // pas de Wi-Fi maison : le plateau crée le sien
     WiFi.mode(WIFI_AP_STA);
     WiFi.softAP("PlateauTournant", "plateau123");
+    WiFi.setTxPower(WIFI_POWER_8_5dBm);
     apActif = true;
   }
   MDNS.begin("plateau");
