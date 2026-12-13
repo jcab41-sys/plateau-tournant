@@ -52,6 +52,7 @@ details summary{cursor:pointer;color:var(--g)}small{color:var(--g)}
   <label>Pause mini entre 2 pas, en µs <small>(plus petit = plus rapide, le moteur peut décrocher sous 1000)</small></label><input type="number" id="periodeMin">
   <div class="ligne"><div><label>Type d'écran</label><select id="onglet"><option value="0">Black tab<option value="1">Green tab<option value="2">Red tab</select></div>
   <div><label>Orientation</label><select id="rot"><option value="1">Normale<option value="3">Retournée</select></div></div>
+  <label><input type="checkbox" id="pasEntier"> Force maxi du moteur (pas entiers, conseillé)</label>
   <label><input type="checkbox" id="majAuto"> Mise à jour automatique au démarrage</label>
   <div class="ligne" style="margin-top:10px"><button class="btn2" onclick="maj(0)">Vérifier la mise à jour</button><button class="btn2" onclick="maj(1)">Installer</button></div>
   <small id="majt"></small>
@@ -71,7 +72,7 @@ function montrer(){const m=E.mode;document.querySelectorAll('#modes button').for
  $('r-vit').classList.toggle('cache',m==1);$('r-pho').classList.toggle('cache',!(m==1||m==2));
  $('r-int').classList.toggle('cache',m!=3);$('r-pau').classList.toggle('cache',m!=1);}
 function maj_ui(e,tout){E=e;if(tout||Date.now()>attente){champs.forEach(c=>{if(document.activeElement!==$(c))$(c).value=e[c]});
- $('majAuto').checked=e.majAuto;if(document.activeElement!==$('ssid'))$('ssid').value=e.ssid;}
+ $('majAuto').checked=e.majAuto;$('pasEntier').checked=e.pasEntier;if(document.activeElement!==$('ssid'))$('ssid').value=e.ssid;}
  $('vitv').textContent=e.vitesse+' %  (1 tour en '+Math.round(e.sTour)+' s)';$('phov').textContent='tous les '+(360/e.photos).toFixed(1)+'°';
  $('go').textContent=e.enCours?'Arrêt':'Départ';$('go').classList.toggle('stop',e.enCours);
  $('progt').textContent=e.enCours?(e.photoTotal?('Photo '+e.photoNum+' / '+e.photoTotal):('Photos : '+e.photoNum)):(e.message||'Prêt');
@@ -79,7 +80,7 @@ function maj_ui(e,tout){E=e;if(tout||Date.now()>attente){champs.forEach(c=>{if(d
  $('ble').textContent=e.ble?'BT relié':'BT libre';$('ble').style.background=e.ble?'#1f6b3d':'#2a3344';
  $('accu').textContent=e.accu>=0?('Accu '+e.accu+' %'):'USB';$('ver').textContent='Version '+e.version+' · '+e.ip;montrer();}
 async function etat(){try{maj_ui(await (await fetch('/etat')).json())}catch(x){}}
-async function envoyer(){const f=new URLSearchParams();f.set('mode',E.mode);champs.forEach(c=>f.set(c,$(c).value));f.set('majAuto',$('majAuto').checked?1:0);
+async function envoyer(){const f=new URLSearchParams();f.set('mode',E.mode);champs.forEach(c=>f.set(c,$(c).value));f.set('majAuto',$('majAuto').checked?1:0);f.set('pasEntier',$('pasEntier').checked?1:0);
  attente=Date.now()+1500;maj_ui(await (await fetch('/reglages',{method:'POST',body:f})).json(),true);}
 async function act(c){maj_ui(await (await fetch('/action?c='+c)).json())}
 function go(){act(E.enCours?'stop':'start')}
@@ -87,7 +88,7 @@ async function maj(i){$('majt').textContent='...';$('majt').textContent=await (a
 async function wifi(){const f=new URLSearchParams();f.set('ssid',$('ssid').value);f.set('mdp',$('mdp').value);
  alert(await (await fetch('/wifi',{method:'POST',body:f})).text())}
 document.querySelectorAll('#modes button').forEach(b=>b.onclick=()=>{if(E.enCours)return;E.mode=+b.dataset.m;montrer();envoyer()});
-champs.concat(['majAuto']).forEach(c=>$(c).addEventListener('change',envoyer));
+champs.concat(['majAuto','pasEntier']).forEach(c=>$(c).addEventListener('change',envoyer));
 $('vitesse').addEventListener('input',()=>{attente=Date.now()+1500});
 etat();setInterval(etat,700);
 </script></body></html>)rawliteral";

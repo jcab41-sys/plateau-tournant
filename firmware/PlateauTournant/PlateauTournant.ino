@@ -20,7 +20,7 @@
                   "U8g2_for_Adafruit_GFX" (olikraus), "NimBLE-Arduino" (h2zero, 2.x)
 */
 
-#define VERSION "1.0.0"
+#define VERSION "1.1.0"
 
 #include <Arduino.h>
 #include <WiFi.h>
@@ -73,6 +73,7 @@ struct Reglages {
   int ecranOnglet = 0;       // 0 = BLACKTAB, 1 = GREENTAB, 2 = REDTAB
   int ecranRot = 1;          // 1 ou 3 (écran retourné)
   bool majAuto = true;
+  bool pasEntier = true;     // 2 bobines toujours alimentées : plus de force (même vitesse)
   String ssid = "", mdp = "";
 } R;
 Preferences prefs;
@@ -109,10 +110,16 @@ void bobines(bool on) {
 
 void tic(void*) {
   if (!enMouvement) return;
-  phase = (phase + sensCourant + 8) & 7;
+  int inc = R.pasEntier ? 2 : 1;
+  if (inc == 2) phase = ((phase | 1) + 2 * sensCourant + 8) & 7;   // phases à 2 bobines
+  else phase = (phase + sensCourant + 8) & 7;
   for (int i = 0; i < 4; i++) digitalWrite(PIN_BOB[i], SEQ[phase][i]);
-  pos += sensCourant;
-  if (pasRestants > 0 && --pasRestants == 0) { enMouvement = false; return; }
+  pos += sensCourant * inc;
+  if (pasRestants > 0) {
+    int32_t r = pasRestants - inc;
+    if (r <= 0) { pasRestants = 0; enMouvement = false; return; }
+    pasRestants = r;
+  }
   // rampe douce : la période se rapproche de la cible de 2 % à chaque pas
   uint32_t p = periode, pc = periodeCible;
   if (p > pc) p = max<uint32_t>(pc, p - max<uint32_t>(1, p / 50));
@@ -120,7 +127,7 @@ void tic(void*) {
   // ralentir en fin de déplacement
   if (pasRestants > 0 && pasRestants < 150) p = max(p, (uint32_t)(R.periodeMin + (150 - pasRestants) * 12));
   periode = p;
-  esp_timer_start_once(minuterie, periode);
+  esp_timer_start_once(minuterie, (uint64_t)periode * inc);
 }
 
 uint32_t periodeVitesse(int v) {
@@ -278,6 +285,7 @@ void charger() {
   R.pasParTour = prefs.getInt("ppt", R.pasParTour); R.periodeMin = prefs.getInt("pmin", R.periodeMin);
   R.ecranOnglet = prefs.getInt("onglet", R.ecranOnglet); R.ecranRot = prefs.getInt("rot", R.ecranRot);
   R.majAuto = prefs.getBool("maj", R.majAuto);
+  R.pasEntier = prefs.getBool("entier", R.pasEntier);
   R.ssid = prefs.getString("ssid", ""); R.mdp = prefs.getString("mdp", "");
   prefs.end();
 }
@@ -287,7 +295,7 @@ void sauver() {
   prefs.putInt("tours", R.tours); prefs.putInt("pav", R.pauseAvant); prefs.putInt("pap", R.pauseApres);
   prefs.putInt("int", R.intervalle); prefs.putInt("sens", R.sens); prefs.putInt("ppt", R.pasParTour);
   prefs.putInt("pmin", R.periodeMin); prefs.putInt("onglet", R.ecranOnglet); prefs.putInt("rot", R.ecranRot);
-  prefs.putBool("maj", R.majAuto); prefs.putString("ssid", R.ssid); prefs.putString("mdp", R.mdp);
+  prefs.putBool("maj", R.majAuto); prefs.putBool("entier", R.pasEntier); prefs.putString("ssid", R.ssid); prefs.putString("mdp", R.mdp);
   prefs.end();
 }
 
@@ -424,14 +432,14 @@ WebServer web(80);
 bool apActif = false;
 
 String json() {
-  char b[700];
+  char b[760];
   snprintf(b, sizeof b,
     "{\"version\":\"%s\",\"mode\":%d,\"vitesse\":%d,\"photos\":%d,\"tours\":%d,\"pauseAvant\":%d,\"pauseApres\":%d,"
-    "\"intervalle\":%d,\"sens\":%d,\"pasParTour\":%d,\"periodeMin\":%d,\"onglet\":%d,\"rot\":%d,\"majAuto\":%s,"
+    "\"intervalle\":%d,\"sens\":%d,\"pasParTour\":%d,\"periodeMin\":%d,\"onglet\":%d,\"rot\":%d,\"majAuto\":%s,\"pasEntier\":%s,"
     "\"enCours\":%s,\"photoNum\":%d,\"photoTotal\":%d,\"angle\":%.1f,\"ble\":%s,\"accu\":%d,\"accuV\":%.2f,"
     "\"ssid\":\"%s\",\"ip\":\"%s\",\"sTour\":%.1f,\"message\":\"%s\"}",
     VERSION, R.mode, R.vitesse, R.photos, R.tours, R.pauseAvant, R.pauseApres, R.intervalle, R.sens, R.pasParTour,
-    R.periodeMin, R.ecranOnglet, R.ecranRot, R.majAuto ? "true" : "false", enCours ? "true" : "false", photoNum, photoTotal,
+    R.periodeMin, R.ecranOnglet, R.ecranRot, R.majAuto ? "true" : "false", R.pasEntier ? "true" : "false", enCours ? "true" : "false", photoNum, photoTotal,
     angle(), bleConnecte ? "true" : "false", accuPct, accuV, R.ssid.c_str(),
     WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "192.168.4.1",
     periodeVitesse(R.vitesse) * (float)R.pasParTour / 1e6f, message.c_str());
@@ -459,6 +467,7 @@ void webDemarrer() {
     int ong = argInt("onglet", R.ecranOnglet, 0, 2), rot = argInt("rot", R.ecranRot, 0, 3);
     if (ong != R.ecranOnglet || rot != R.ecranRot) { R.ecranOnglet = ong; R.ecranRot = rot; ecranInit(); }
     if (web.hasArg("majAuto")) R.majAuto = web.arg("majAuto") == "1";
+    if (web.hasArg("pasEntier")) R.pasEntier = web.arg("pasEntier") == "1";
     if (enCours && enMouvement && R.mode != M_ARRET) periodeCible = periodeVitesse(R.vitesse);
     sauver();
     web.send(200, "application/json", json());
