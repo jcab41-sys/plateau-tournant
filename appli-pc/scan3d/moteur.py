@@ -1,0 +1,402 @@
+"""Moteur de numérisation : photos du plateau tournant -> modèle 3D imprimable (STL).
+
+Étapes :
+  1. préparation des photos (rotation EXIF, réduction)
+  2. détourage automatique (réseau U2Net) : on garde l'objet et le plateau,
+     on cache la pièce derrière, qui ne tourne pas
+  3. positions de l'appareil photo (COLMAP, sur le processeur)
+  4. nuage de points dense (OpenMVS, sur le processeur)
+  5. surface fermée (Poisson), mise à plat sur l'axe du plateau, suppression
+     du plateau, fond plat, mise à l'échelle -> STL
+"""
+import os, sys, json, glob, shutil, subprocess, time, threading
+import numpy as np
+import cv2
+from PIL import Image, ImageOps
+
+EXTENSIONS = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff")
+
+QUALITES = {
+    "Rapide": dict(taille=1200, points=4000, niveau=2, poisson=8),
+    "Normal": dict(taille=1600, points=6000, niveau=1, poisson=9),
+    "Précis": dict(taille=2400, points=8192, niveau=1, poisson=10),
+}
+
+
+class Annule(Exception):
+    pass
+
+
+def dossier_appli():
+    """Dossier où se trouvent les outils (à côté du .exe, ou du script)."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def chercher_outil(nom):
+    base = dossier_appli()
+    for motif in (f"outils/**/{nom}.exe", f"outils/**/{nom}"):
+        r = sorted(glob.glob(os.path.join(base, motif), recursive=True))
+        r = [p for p in r if os.path.isfile(p)]
+        if r:
+            return r[0]
+    return shutil.which(nom)
+
+
+def chercher_modele():
+    r = glob.glob(os.path.join(dossier_appli(), "outils", "**", "u2net.onnx"), recursive=True)
+    return r[0] if r else None
+
+
+class Numerisation:
+    def __init__(self, photos, travail, qualite="Normal", journal=print, avancement=None):
+        self.photos = photos
+        self.travail = travail
+        self.q = QUALITES[qualite]
+        self.journal = journal
+        self.avancement = avancement or (lambda etape, frac: None)
+        self.stop = threading.Event()
+        self.proc = None
+        os.makedirs(travail, exist_ok=True)
+
+    # ------------------------------------------------------------ outils
+    def verifier(self):
+        if self.stop.is_set():
+            raise Annule()
+
+    def annuler(self):
+        self.stop.set()
+        if self.proc and self.proc.poll() is None:
+            self.proc.kill()
+
+    def chemin(self, *p):
+        return os.path.join(self.travail, *p)
+
+    def lancer(self, cmd, etape):
+        self.journal("> " + " ".join(os.path.basename(c) if i == 0 else c for i, c in enumerate(cmd)))
+        opts = {}
+        if os.name == "nt":
+            opts["creationflags"] = 0x08000000  # pas de fenêtre noire
+        self.proc = subprocess.Popen(cmd, cwd=self.travail, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True, errors="replace", **opts)
+        dernieres = []
+        for ligne in self.proc.stdout:
+            ligne = ligne.rstrip()
+            if not ligne:
+                continue
+            dernieres = (dernieres + [ligne])[-15:]
+            if any(m in ligne for m in ("error", "Error", "fail", "Densif", "Estimated depth", "Fused", "Filtered",
+                                         "Scene loaded", "saved", "Reading", "Imported")):
+                self.journal("   " + ligne[:160])
+            if "%" in ligne:
+                try:
+                    pct = float(ligne.split("%")[0].split("(")[-1].split()[-1])
+                    self.avancement(etape, min(pct / 100, 1))
+                except ValueError:
+                    pass
+        code = self.proc.wait()
+        self.verifier()
+        if code != 0:
+            raise RuntimeError(f"{os.path.basename(cmd[0])} s'est arrêté (code {code}) :\n" + "\n".join(dernieres))
+
+    # ------------------------------------------------------------ 1. photos
+    def preparer(self):
+        noms = sorted(f for f in os.listdir(self.photos) if f.lower().endswith(EXTENSIONS))
+        if len(noms) < 8:
+            raise RuntimeError(f"Seulement {len(noms)} photos dans le dossier : il en faut au moins 8 (idéal : 36 à 72).")
+        dest = self.chemin("images")
+        os.makedirs(dest, exist_ok=True)
+        self.noms = []
+        for i, n in enumerate(noms):
+            self.verifier()
+            im = ImageOps.exif_transpose(Image.open(os.path.join(self.photos, n))).convert("RGB")
+            s = self.q["taille"] / max(im.size)
+            if s < 1:
+                im = im.resize((round(im.width * s), round(im.height * s)), Image.LANCZOS)
+            nom = f"{i + 1:04d}.jpg"
+            im.save(os.path.join(dest, nom), quality=95)
+            self.noms.append(nom)
+            self.avancement(0, (i + 1) / len(noms))
+        self.journal(f"{len(noms)} photos préparées ({im.width} x {im.height} pixels).")
+
+    # ------------------------------------------------------------ 2. détourage
+    def detourer(self):
+        import onnxruntime as ort
+        modele = chercher_modele()
+        if not modele:
+            raise RuntimeError("Fichier u2net.onnx introuvable dans le dossier outils.")
+        sess = ort.InferenceSession(modele, providers=["CPUExecutionProvider"])
+        entree = sess.get_inputs()[0].name
+        dm, dmi = self.chemin("masques"), self.chemin("images_masquees")
+        os.makedirs(dm, exist_ok=True)
+        os.makedirs(dmi, exist_ok=True)
+        moy, ect = np.array([0.485, 0.456, 0.406], np.float32), np.array([0.229, 0.224, 0.225], np.float32)
+        surfaces = []
+        for i, nom in enumerate(self.noms):
+            self.verifier()
+            bgr = cv2.imread(self.chemin("images", nom))
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            x = cv2.resize(rgb, (320, 320), interpolation=cv2.INTER_AREA).astype(np.float32)
+            x = (x / max(float(x.max()), 1e-6) - moy) / ect
+            p = sess.run(None, {entree: x.transpose(2, 0, 1)[None]})[0][0, 0]
+            p = (p - p.min()) / max(float(p.max() - p.min()), 1e-6)
+            m = (cv2.resize(p, (rgb.shape[1], rgb.shape[0])) > 0.5).astype(np.uint8)
+            # on garde les morceaux importants seulement
+            n, lab, st, _ = cv2.connectedComponentsWithStats(m)
+            garde = np.zeros(n, np.uint8)
+            if n > 1:
+                gros = st[1:, cv2.CC_STAT_AREA].max()
+                garde[1:] = (st[1:, cv2.CC_STAT_AREA] > 0.05 * gros).astype(np.uint8)
+            m = garde[lab]
+            k = max(3, rgb.shape[1] // 250)
+            noyau = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))
+            # masque des points de repère : un peu rentré (pas de points sur le contour)
+            cv2.imwrite(os.path.join(dm, nom + ".png"), cv2.erode(m, noyau) * 255)
+            # photo masquée pour le nuage dense : un peu élargie
+            large = cv2.dilate(m, noyau)
+            cv2.imwrite(os.path.join(dmi, nom), bgr * large[:, :, None], [cv2.IMWRITE_JPEG_QUALITY, 95])
+            surfaces.append(m.mean())
+            self.avancement(1, (i + 1) / len(self.noms))
+        s = np.median(surfaces)
+        self.journal(f"Détourage fait : l'objet et le plateau occupent {s * 100:.0f} % de l'image en moyenne.")
+        if s < 0.03:
+            self.journal("Attention : l'objet paraît très petit sur les photos. Rapproche le téléphone.")
+
+    # ------------------------------------------------------------ 3. positions (COLMAP)
+    def positions(self):
+        import pycolmap
+        base = self.chemin("base.db")
+        if os.path.exists(base):
+            os.remove(base)
+        lecture = pycolmap.ImageReaderOptions()
+        lecture.camera_model = "SIMPLE_RADIAL"
+        lecture.mask_path = self.chemin("masques")
+        extr = pycolmap.FeatureExtractionOptions()
+        extr.use_gpu = False
+        extr.sift.max_num_features = self.q["points"]
+        extr.sift.peak_threshold = 0.004          # plus de points sur les surfaces peu marquées
+        extr.max_image_size = self.q["taille"]
+        self.journal("Recherche des points de repère sur chaque photo…")
+        self.avancement(2, 0.05)
+        pycolmap.extract_features(base, self.chemin("images"), camera_mode=pycolmap.CameraMode.SINGLE,
+                                  reader_options=lecture, extraction_options=extr, device=pycolmap.Device.cpu)
+        self.verifier()
+        self.journal("Comparaison des photos deux à deux…")
+        self.avancement(2, 0.3)
+        corr = pycolmap.FeatureMatchingOptions()
+        corr.use_gpu = False
+        pycolmap.match_exhaustive(base, matching_options=corr, device=pycolmap.Device.cpu)
+        self.verifier()
+        self.journal("Calcul de la position du téléphone pour chaque photo…")
+        self.avancement(2, 0.6)
+        clair = self.chemin("clairseme")
+        shutil.rmtree(clair, ignore_errors=True)
+        os.makedirs(clair)
+        recs = pycolmap.incremental_mapping(base, self.chemin("images"), clair)
+        if not recs:
+            raise RuntimeError("Impossible de retrouver la position des photos. Il faut plus de photos, "
+                               "un objet moins lisse ou plus éclairé, ou un fond plus uni.")
+        rec = max(recs.values(), key=lambda r: r.num_reg_images())
+        nb = rec.num_reg_images()
+        self.journal(f"{nb} photos sur {len(self.noms)} placées, {rec.num_points3D()} points de repère.")
+        if nb < 0.6 * len(self.noms):
+            self.journal("Attention : beaucoup de photos n'ont pas pu être placées, le modèle risque d'être incomplet.")
+        sortie = self.chemin("clairseme_final")
+        shutil.rmtree(sortie, ignore_errors=True)
+        os.makedirs(sortie)
+        rec.write(sortie)
+        self.rec = rec
+        self.avancement(2, 1)
+
+    # ------------------------------------------------------------ 4. nuage dense (OpenMVS)
+    def nuage_dense(self):
+        import pycolmap
+        dense = self.chemin("dense")
+        shutil.rmtree(dense, ignore_errors=True)
+        self.journal("Correction de la déformation de l'objectif…")
+        pycolmap.undistort_images(dense, self.chemin("clairseme_final"), self.chemin("images_masquees"))
+        self.verifier()
+        interface = chercher_outil("InterfaceCOLMAP")
+        densifier = chercher_outil("DensifyPointCloud")
+        if not interface or not densifier:
+            raise RuntimeError("Outils OpenMVS introuvables (InterfaceCOLMAP, DensifyPointCloud) dans le dossier outils.")
+        for f in glob.glob(self.chemin("scene*")):
+            os.remove(f)
+        self.lancer([interface, "-i", dense, "-o", self.chemin("scene.mvs"),
+                     "--image-folder", os.path.join(dense, "images"), "-w", self.travail], 3)
+        self.journal("Calcul du nuage de points dense (c'est l'étape la plus longue)…")
+        self.lancer([densifier, "-i", self.chemin("scene.mvs"), "-o", self.chemin("scene_dense.mvs"),
+                     "-w", self.travail, "--resolution-level", str(self.q["niveau"]),
+                     "--number-views-fuse", "2", "--max-threads", "0"], 3)
+        ply = self.chemin("scene_dense.ply")
+        if not os.path.exists(ply):
+            raise RuntimeError("OpenMVS n'a pas produit de nuage de points.")
+        return ply
+
+    # ------------------------------------------------------------ 5. géométrie
+    def axe_plateau(self):
+        """Axe du plateau dans le repère du calcul, à partir des rotations entre photos voisines."""
+        R, C, haut = [], [], []
+        for iid in sorted(self.rec.images, key=lambda i: self.rec.images[i].name):
+            im = self.rec.images[iid]
+            if not im.has_pose:
+                continue
+            cfw = im.cam_from_world() if callable(im.cam_from_world) else im.cam_from_world
+            r = np.asarray(cfw.rotation.matrix())
+            R.append(r)
+            C.append(np.asarray(im.projection_center()))
+            haut.append(-r.T @ np.array([0, 1.0, 0]))   # le haut de la photo, dans le repère du calcul
+        R, C, haut = np.array(R), np.array(C), np.array(haut)
+        axes = []
+        for i in range(len(R) - 1):
+            M = R[i].T @ R[i + 1]
+            ang = np.degrees(np.arccos(np.clip((np.trace(M) - 1) / 2, -1, 1)))
+            if 2 < ang < 60:
+                a = np.array([M[2, 1] - M[1, 2], M[0, 2] - M[2, 0], M[1, 0] - M[0, 1]])
+                axes.append(a / np.linalg.norm(a))
+        if len(axes) >= 3:
+            A = np.array(axes)
+            ref = A[0]
+            A = A * np.sign(A @ ref)[:, None]
+            a = np.median(A, 0); a /= np.linalg.norm(a)
+            bons = A[(A @ a) > 0.98]
+            if len(bons) >= 3:
+                a = bons.mean(0); a /= np.linalg.norm(a)
+            self.journal(f"Axe du plateau trouvé ({len(bons)} paires de photos d'accord).")
+        else:
+            # repli : les positions de l'appareil forment des cercles autour de l'axe
+            w, v = np.linalg.eigh(np.cov((C - C.mean(0)).T))
+            a = v[:, 0]
+            self.journal("Axe du plateau estimé d'après les positions du téléphone.")
+        h = haut.mean(0)
+        if abs(a @ h) > 0.2 * np.linalg.norm(h):
+            a = a * np.sign(a @ h)
+        return a, C
+
+    def surface(self, ply, depth=None):
+        import open3d as o3d
+        import trimesh
+        depth = depth or self.q["poisson"]
+        self.journal("Mise à plat sur l'axe du plateau…")
+        a, C = self.axe_plateau()
+        # rotation qui amène l'axe du plateau sur +Z
+        z = np.array([0, 0, 1.0])
+        v = np.cross(a, z); s = np.linalg.norm(v); c = a @ z
+        if s < 1e-8:
+            Rot = np.eye(3) if c > 0 else np.diag([1, -1, -1.0])
+        else:
+            vx = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+            Rot = np.eye(3) + vx + vx @ vx * ((1 - c) / s ** 2)
+        pcd = o3d.io.read_point_cloud(ply)
+        if len(pcd.points) < 500:
+            raise RuntimeError(f"Nuage trop pauvre ({len(pcd.points)} points).")
+        self.journal(f"Nuage de {len(pcd.points)} points.")
+        a_normales = pcd.has_normals()
+        pcd.rotate(Rot, center=(0, 0, 0))
+        Cr = C @ Rot.T
+        P = np.asarray(pcd.points)
+        # nettoyage : on garde le gros morceau
+        diag = np.linalg.norm(np.percentile(P, 98, 0) - np.percentile(P, 2, 0))
+        pcd = pcd.voxel_down_sample(diag / 500)
+        pcd, _ = pcd.remove_statistical_outlier(20, 2.0)
+        self.verifier()
+
+        # suppression du plateau : grand plan horizontal en bas
+        P = np.asarray(pcd.points)
+        z_bas = None
+        reste = pcd
+        for _ in range(3):
+            if len(reste.points) < 100:
+                break
+            plan, inl = reste.segment_plane(diag / 300, 3, 2000)
+            n = np.array(plan[:3]); n /= np.linalg.norm(n)
+            if abs(n[2]) > 0.95 and len(inl) > 0.08 * len(P):
+                zp = -plan[3] / plan[2]
+                hors = np.delete(np.asarray(reste.points)[:, 2], inl)
+                # l'objet (le reste des points) doit être au-dessus du plan
+                if len(hors) and np.mean(hors > zp) > 0.6:
+                    z_bas = zp if z_bas is None else max(z_bas, zp)
+                    self.journal(f"Plateau repéré ({len(inl)} points), il est retiré.")
+                    break
+            reste = reste.select_by_index(inl, invert=True)
+        haut_tot = P[:, 2].max() - (z_bas if z_bas is not None else P[:, 2].min())
+        if z_bas is None:
+            z_bas = np.percentile(P[:, 2], 0.5)
+            self.journal("Plateau non visible dans le nuage : le bas de l'objet sert de base.")
+        marge = 0.008 * haut_tot
+        garde = np.where(P[:, 2] > z_bas + marge)[0]
+        pcd = pcd.select_by_index(garde)
+        # plus gros morceau
+        lab = np.array(pcd.cluster_dbscan(diag / 60, 8))
+        if lab.max() >= 0:
+            tailles = np.bincount(lab[lab >= 0])
+            bons = np.where(tailles >= 0.1 * tailles.max())[0]      # les gros morceaux de l'objet
+            pcd = pcd.select_by_index(np.where(np.isin(lab, bons))[0])
+        P = np.asarray(pcd.points)
+        o3d.io.write_point_cloud(self.chemin("nuage_objet.ply"), pcd)
+        self.verifier()
+
+        # normales tournées vers l'extérieur (vers le téléphone le plus proche)
+        if not a_normales:
+            pcd.estimate_normals(o3d.geometry.KDTreeSearchParamKNN(20))
+        N = np.asarray(pcd.normals)
+        from scipy.spatial import cKDTree
+        _, ic = cKDTree(Cr).query(P)
+        flip = np.einsum("ij,ij->i", N, Cr[ic] - P) < 0
+        N[flip] *= -1
+        pcd.normals = o3d.utility.Vector3dVector(N)
+
+        self.journal("Construction de la surface fermée…")
+        self.avancement(4, 0.3)
+        mesh, dens = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(pcd, depth=depth, scale=1.1, linear_fit=True)
+        self.verifier()
+        tm = trimesh.Trimesh(np.asarray(mesh.vertices), np.asarray(mesh.triangles), process=True)
+        # coupe à plat au niveau du plateau, fond bouché
+        tm = tm.slice_plane([0, 0, z_bas + marge], [0, 0, 1], cap=True)
+        # on enlève les bulles que Poisson invente loin des points
+        lo, hi = P.min(0), P.max(0)
+        pad = 0.04 * (hi - lo)
+        morceaux = tm.split(only_watertight=False)
+        if len(morceaux):
+            tm = max(morceaux, key=lambda m: len(m.faces))
+        tm.remove_unreferenced_vertices()
+        b = tm.bounds
+        if (b[1] > hi + pad * 4).any() or (b[0][:2] < lo[:2] - pad[:2] * 4).any():
+            self.journal("Remarque : la surface déborde un peu du nuage (zone peu photographiée).")
+        # pose : base à z = 0, centré
+        cx, cy = (b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2
+        tm.apply_translation([-cx, -cy, -b[0][2]])
+        tm.export(self.chemin("modele_brut.ply"))
+        info = dict(hauteur=float(tm.extents[2]), largeur=float(max(tm.extents[:2])),
+                    etanche=bool(tm.is_watertight), faces=int(len(tm.faces)))
+        with open(self.chemin("modele.json"), "w") as f:
+            json.dump(info, f)
+        self.journal(f"Surface : {info['faces']} triangles, {'fermée' if info['etanche'] else 'NON fermée'}.")
+        self.avancement(4, 1)
+        return tm
+
+    # ------------------------------------------------------------ tout
+    def executer(self, depart=0):
+        t0 = time.time()
+        if depart <= 0:
+            self.preparer()
+        else:
+            self.noms = sorted(os.listdir(self.chemin("images")))
+        if depart <= 1:
+            self.detourer()
+        self.positions()
+        ply = self.nuage_dense()
+        tm = self.surface(ply)
+        self.journal(f"Terminé en {(time.time() - t0) / 60:.1f} min.")
+        return tm
+
+
+def exporter_stl(travail, cible_mm, mesure, sortie):
+    """Met le modèle à l'échelle (hauteur ou largeur mesurée au pied à coulisse) et l'enregistre."""
+    import trimesh
+    tm = trimesh.load(os.path.join(travail, "modele_brut.ply"), force="mesh", process=False)
+    ref = tm.extents[2] if mesure == "hauteur" else max(tm.extents[:2])
+    tm.apply_scale(cible_mm / ref)
+    tm.export(sortie)
+    return tm

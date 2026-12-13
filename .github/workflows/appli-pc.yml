@@ -1,0 +1,103 @@
+name: Appli PC Scan 3D (Windows)
+
+# Fabrique Scan3D pour Windows, la teste sur des photos de synthèse
+# (objet de 100 mm de haut), puis publie le zip dans la page « Releases ».
+on:
+  push:
+    branches: [main]
+    paths:
+      - "appli-pc/**"
+      - ".github/workflows/appli-pc.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Bibliothèques Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r appli-pc/requirements.txt pyinstaller embreex
+
+      - name: Outils (OpenMVS + modèle de détourage)
+        run: |
+          mkdir -p outils/openmvs
+          gh release view v2.4.0 -R cdcseacave/openMVS --json assets -q '.assets[].name'
+          NOM=$(gh release view v2.4.0 -R cdcseacave/openMVS --json assets -q '.assets[].name' | grep -i win | head -1)
+          echo "OpenMVS : $NOM"
+          gh release download v2.4.0 -R cdcseacave/openMVS -p "$NOM" -D /tmp/mvs
+          7z x -y -o"outils/openmvs" "/tmp/mvs/$NOM" > /dev/null
+          find outils/openmvs -iname "DensifyPointCloud*" -o -iname "InterfaceCOLMAP*"
+          curl -sL -o outils/u2net.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net.onnx
+          ls -la outils
+
+      - name: Fabrication du .exe
+        run: |
+          cd appli-pc
+          pyinstaller --noconfirm --windowed --name Scan3D \
+            --collect-all pycolmap --collect-all open3d --collect-all onnxruntime \
+            --collect-all trimesh --collect-all shapely --collect-all mapbox_earcut \
+            --hidden-import scipy.spatial --hidden-import networkx \
+            Scan3D.py
+          cp -r ../outils dist/Scan3D/outils
+          du -sh dist/Scan3D
+
+      - name: Test complet sur photos de synthèse
+        run: |
+          python appli-pc/test/generer_photos.py photos_test 24 1400 > /dev/null
+          ls photos_test | wc -l
+          pwsh -Command '$p = Start-Process -FilePath "appli-pc/dist/Scan3D/Scan3D.exe" -ArgumentList "--test","photos_test","resultat_test","Rapide","100" -Wait -PassThru; exit $p.ExitCode' || echo "ECHEC" >> resultat_test/journal.txt
+          cat resultat_test/journal.txt
+
+      - name: Capture d'écran de la fenêtre
+        if: always()
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "appli-pc/dist/Scan3D/Scan3D.exe" -PassThru
+          Start-Sleep -Seconds 30
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($img)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          New-Item -ItemType Directory -Force appli-pc/test | Out-Null
+          $img.Save("appli-pc/test/capture_windows.png")
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+
+      - name: Résultat du test dans le dépôt
+        if: always()
+        run: |
+          git add appli-pc/test/capture_windows.png 2>/dev/null || true
+          mkdir -p appli-pc/test
+          { echo "Test Windows du $(date -u '+%Y-%m-%d %H:%M') UTC (objet attendu : 76 x 56 x 100 mm)"; cat resultat_test/journal.txt 2>/dev/null || echo "pas de journal"; } > appli-pc/test/resultat_windows.txt
+          cp resultat_test/objet.stl appli-pc/test/resultat_windows.stl 2>/dev/null || rm -f appli-pc/test/resultat_windows.stl
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A appli-pc/test/resultat_windows.*
+          git commit -m "Résultat du test Windows [skip ci]" && git pull --rebase -q && git push || echo "rien"
+          grep -q RESULTAT resultat_test/journal.txt
+
+      - name: Publication (remplace la version précédente)
+        run: |
+          V=$(grep -oP 'VERSION = "\K[^"]+' appli-pc/scan3d/interface.py)
+          cd appli-pc/dist && 7z a -tzip ../../Scan3D_Plateau_Windows.zip Scan3D > /dev/null && cd ../..
+          ls -la Scan3D_Plateau_Windows.zip
+          gh release delete appli-pc --yes --cleanup-tag 2>/dev/null || true
+          gh release create appli-pc Scan3D_Plateau_Windows.zip --title "Appli Scan 3D pour Windows (v$V)" \
+            --notes "Décompresse le zip, puis lance Scan3D.exe dans le dossier Scan3D. Mode d'emploi : appli-pc/LISEZMOI.md"

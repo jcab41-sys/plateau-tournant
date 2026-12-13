@@ -1,0 +1,12 @@
+numpy
+opencv-python-headless
+pillow
+onnxruntime
+pycolmap==4.2.1
+open3d
+trimesh
+scipy
+shapely
+mapbox_earcut
+matplotlib
+networkx
