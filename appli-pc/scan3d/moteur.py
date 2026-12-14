@@ -19,7 +19,7 @@ EXTENSIONS = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff")
 QUALITES = {
     "Rapide": dict(taille=1200, points=4000, niveau=2, finesse=220),
     "Normal": dict(taille=1600, points=6000, niveau=1, finesse=300),
-    "Précis": dict(taille=2400, points=8192, niveau=0, finesse=420),
+    "Précis": dict(taille=2400, points=8192, niveau=1, finesse=420),
 }
 
 
@@ -61,6 +61,25 @@ def boucher_trous(tm):
     return trimesh.Trimesh(np.vstack(sommets), np.vstack(faces), process=True)
 
 
+REGLAGES_SURFACE = dict(lissage_points=1, sigma=1.0, taubin=8, outliers=2.0)
+
+
+def lisser_points(P, passes=2, k=16):
+    """Débruitage : chaque point est ramené sur le plan moyen de ses voisins (enlève le « grain »)."""
+    from scipy.spatial import cKDTree
+    for _ in range(passes):
+        arbre = cKDTree(P)
+        _, idx = arbre.query(P, k=k)
+        V = P[idx]                                   # n x k x 3
+        c = V.mean(1)
+        X = V - c[:, None]
+        cov = np.einsum("nki,nkj->nij", X, X)
+        _, vecs = np.linalg.eigh(cov)
+        n = vecs[:, :, 0]                            # normale = plus petite variation
+        P = P - np.einsum("ni,ni->n", P - c, n)[:, None] * n
+    return P
+
+
 def surface_volume(P, z0, finesse, journal=print):
     """Surface fermée à partir des points : on les épaissit dans une grille de cubes,
     on bouche l'intérieur et le dessous, on ramène l'épaisseur, puis on reconstruit la peau.
@@ -70,6 +89,8 @@ def surface_volume(P, z0, finesse, journal=print):
     from scipy.spatial import cKDTree
     from skimage.measure import marching_cubes
     P = P[P[:, 2] >= z0]
+    if REGLAGES_SURFACE["lissage_points"]:
+        P = lisser_points(P, REGLAGES_SURFACE["lissage_points"])
     lo, hi = P.min(0), P.max(0)
     pas = float((hi - lo).max()) / finesse
     # écart typique entre points voisins -> épaississement nécessaire pour boucher les trous
@@ -98,7 +119,7 @@ def surface_volume(P, z0, finesse, journal=print):
         tailles = ndimage.sum(plein, lab, range(1, n + 1))
         plein = np.isin(lab, 1 + np.where(tailles >= 0.05 * tailles.max())[0])
     journal(f"Volume : grille de {dims[0]} x {dims[1]} x {dims[2]} cubes, {n} morceau(x).")
-    v = ndimage.gaussian_filter(np.pad(plein, 3).astype(np.float32), 1.0)
+    v = ndimage.gaussian_filter(np.pad(plein, 3).astype(np.float32), REGLAGES_SURFACE["sigma"])
     sommets, faces, _, _ = marching_cubes(v, 0.5)
     sommets = (sommets - 3) * pas + origine
     tm = trimesh.Trimesh(sommets, faces[:, ::-1], process=True)
@@ -115,7 +136,7 @@ def surface_volume(P, z0, finesse, journal=print):
     morceaux = tm.split(only_watertight=False)
     if len(morceaux) > 1:
         tm = trimesh.util.concatenate([m for m in morceaux if len(m.faces) >= 0.01 * max(len(x.faces) for x in morceaux)])
-    trimesh.smoothing.filter_taubin(tm, iterations=6)
+    trimesh.smoothing.filter_taubin(tm, iterations=REGLAGES_SURFACE["taubin"])
     return tm
 
 
@@ -380,7 +401,7 @@ class Numerisation:
         self.verifier()
         interface = chercher_outil("InterfaceCOLMAP")
         densifier = chercher_outil("DensifyPointCloud")
-        if not interface or not densifier:
+        if not interface or not densifier:  # ReconstructMesh est facultatif
             raise RuntimeError("Outils OpenMVS introuvables (InterfaceCOLMAP, DensifyPointCloud) dans le dossier outils.")
         for f in glob.glob(self.chemin("scene*")):
             os.remove(f)
@@ -393,6 +414,26 @@ class Numerisation:
         ply = self.chemin("scene_dense.ply")
         if not os.path.exists(ply):
             raise RuntimeError("OpenMVS n'a pas produit de nuage de points.")
+        # maillage par OpenMVS : il bouche bien les zones unies (sans motif) que le nuage laisse trouées
+        maillage = chercher_outil("ReconstructMesh")
+        if maillage:
+            try:
+                self.journal("Maillage des zones unies…")
+                self.lancer([maillage, "-i", self.chemin("scene_dense.mvs"), "-o", self.chemin("maillage.mvs"),
+                             "-w", self.travail, "--max-threads", "0"], 3)
+                mply = self.chemin("maillage.ply")
+                if os.path.exists(mply):
+                    import open3d as o3d
+                    m = o3d.io.read_triangle_mesh(mply)
+                    if len(m.triangles) > 1000:
+                        pts = m.sample_points_uniformly(400000)
+                        sortie = self.chemin("points_surface.ply")
+                        o3d.io.write_point_cloud(sortie, pts)
+                        return sortie
+            except Annule:
+                raise
+            except Exception as ex:
+                self.journal(f"Maillage OpenMVS impossible ({ex}), on garde le nuage de points.")
         return ply
 
     # ------------------------------------------------------------ 5. géométrie
@@ -459,7 +500,7 @@ class Numerisation:
         # nettoyage : on garde le gros morceau
         diag = np.linalg.norm(np.percentile(P, 98, 0) - np.percentile(P, 2, 0))
         pcd = pcd.voxel_down_sample(diag / 500)
-        pcd, _ = pcd.remove_statistical_outlier(20, 2.0)
+        pcd, _ = pcd.remove_statistical_outlier(20, REGLAGES_SURFACE["outliers"])
         self.verifier()
 
         # suppression du plateau : grand plan horizontal en bas
