@@ -17,9 +17,9 @@ from PIL import Image, ImageOps
 EXTENSIONS = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff")
 
 QUALITES = {
-    "Rapide": dict(taille=1200, points=4000, niveau=2, poisson=8),
-    "Normal": dict(taille=1600, points=6000, niveau=1, poisson=9),
-    "Précis": dict(taille=2400, points=8192, niveau=1, poisson=10),
+    "Rapide": dict(taille=1200, points=4000, niveau=2, finesse=220),
+    "Normal": dict(taille=1600, points=6000, niveau=1, finesse=300),
+    "Précis": dict(taille=2400, points=8192, niveau=0, finesse=420),
 }
 
 
@@ -34,6 +34,89 @@ def heure_photo(im, chemin):
     except Exception:
         pass
     return None
+
+
+def boucher_trous(tm):
+    """Bouche les petits trous restants : un sommet au centre de chaque trou, relié à son bord."""
+    import trimesh
+    import networkx as nx
+    bords = tm.edges[trimesh.grouping.group_rows(tm.edges_sorted, require_count=1)]
+    if len(bords) == 0:
+        return tm
+    g = nx.Graph()
+    g.add_edges_from(bords)
+    sommets, faces = [tm.vertices], [tm.faces]
+    n = len(tm.vertices)
+    for cycle in nx.cycle_basis(g):
+        if len(cycle) < 3:
+            continue
+        # sens du bord tel qu'il apparaît dans les triangles, pour garder les normales cohérentes
+        sens = {tuple(e) for e in bords}
+        if (cycle[0], cycle[1]) not in sens:
+            cycle = cycle[::-1]
+        c = tm.vertices[cycle].mean(0)
+        sommets.append(c[None])
+        faces.append(np.array([[cycle[(i + 1) % len(cycle)], cycle[i], n] for i in range(len(cycle))]))
+        n += 1
+    return trimesh.Trimesh(np.vstack(sommets), np.vstack(faces), process=True)
+
+
+def surface_volume(P, z0, finesse, journal=print):
+    """Surface fermée à partir des points : on les épaissit dans une grille de cubes,
+    on bouche l'intérieur et le dessous, on ramène l'épaisseur, puis on reconstruit la peau.
+    Marche aussi pour les objets creux à parois fines (boîtiers, supports)."""
+    import trimesh
+    from scipy import ndimage
+    from scipy.spatial import cKDTree
+    from skimage.measure import marching_cubes
+    P = P[P[:, 2] >= z0]
+    lo, hi = P.min(0), P.max(0)
+    pas = float((hi - lo).max()) / finesse
+    # écart typique entre points voisins -> épaississement nécessaire pour boucher les trous
+    d, _ = cKDTree(P).query(P[:: max(1, len(P) // 20000)], k=4)
+    r = int(np.clip(np.ceil(2.0 * np.median(d[:, 3]) / pas), 2, 8))
+    bord = r + 3
+    origine = np.array([lo[0], lo[1], z0]) - pas * np.array([bord, bord, 0])
+    dims = np.ceil((hi - origine) / pas).astype(int) + np.array([bord, bord, bord])
+    vol = np.zeros(dims, bool)
+    ij = np.floor((P - origine) / pas).astype(int)
+    ij = ij[(ij >= 0).all(1) & (ij < dims).all(1)]
+    vol[ij[:, 0], ij[:, 1], ij[:, 2]] = True
+    # épaissir
+    epais = ndimage.distance_transform_edt(~vol) <= r
+    # fond : l'empreinte au ras du plateau est bouchée (l'objet y est posé)
+    bas = epais[:, :, : r + 1].any(2)
+    bas = ndimage.binary_fill_holes(bas)
+    epais[:, :, 0] |= bas
+    # boucher l'intérieur fermé
+    plein = ndimage.binary_fill_holes(epais)
+    # ramener l'épaisseur (on garde un peu de matière pour les parois fines)
+    plein = ndimage.distance_transform_edt(plein) > max(r - 1, 1)
+    plein[:, :, 0] |= bas & ndimage.binary_erosion(bas, iterations=max(r - 1, 1))
+    lab, n = ndimage.label(plein)
+    if n > 1:
+        tailles = ndimage.sum(plein, lab, range(1, n + 1))
+        plein = np.isin(lab, 1 + np.where(tailles >= 0.05 * tailles.max())[0])
+    journal(f"Volume : grille de {dims[0]} x {dims[1]} x {dims[2]} cubes, {n} morceau(x).")
+    v = ndimage.gaussian_filter(np.pad(plein, 3).astype(np.float32), 1.0)
+    sommets, faces, _, _ = marching_cubes(v, 0.5)
+    sommets = (sommets - 3) * pas + origine
+    tm = trimesh.Trimesh(sommets, faces[:, ::-1], process=True)
+    if tm.volume < 0:
+        tm.invert()
+    # arêtes partagées par plus de 2 triangles (cas rares) : on retire ces triangles, puis on rebouche
+    u, inv, c = np.unique(tm.edges_sorted, axis=0, return_inverse=True, return_counts=True)
+    mauvaises = np.where(c > 2)[0]
+    if len(mauvaises):
+        f_mauv = np.unique(tm.edges_face[np.isin(inv.ravel(), mauvaises)])
+        tm.update_faces(~np.isin(np.arange(len(tm.faces)), f_mauv))
+        tm.remove_unreferenced_vertices()
+        tm = boucher_trous(tm)
+    morceaux = tm.split(only_watertight=False)
+    if len(morceaux) > 1:
+        tm = trimesh.util.concatenate([m for m in morceaux if len(m.faces) >= 0.01 * max(len(x.faces) for x in morceaux)])
+    trimesh.smoothing.filter_taubin(tm, iterations=6)
+    return tm
 
 
 class Annule(Exception):
@@ -232,7 +315,7 @@ class Numerisation:
                 bouge = (np.abs(g - med).max(2) > 18).astype(np.uint8)
                 bouge = cv2.morphologyEx(bouge, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
                 bouge = cv2.morphologyEx(bouge, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
-                if bouge.mean() > 0.6:      # presque tout bouge : téléphone qui a bougé, on ne s'y fie pas
+                if bouge.mean() > 0.9:      # presque tout bouge : téléphone qui a bougé, on ne s'y fie pas
                     continue
                 # le plateau est sous l'objet : on ignore ce qui bouge plus haut (reflets, fond qui tremble)
                 ys = np.where(petits[a + j].any(1))[0]
@@ -352,10 +435,9 @@ class Numerisation:
             a = a * np.sign(a @ h)
         return a, C
 
-    def surface(self, ply, depth=None):
+    def surface(self, ply):
         import open3d as o3d
         import trimesh
-        depth = depth or self.q["poisson"]
         self.journal("Mise à plat sur l'axe du plateau…")
         a, C = self.axe_plateau()
         # rotation qui amène l'axe du plateau sur +Z
@@ -415,39 +497,18 @@ class Numerisation:
         o3d.io.write_point_cloud(self.chemin("nuage_objet.ply"), pcd)
         self.verifier()
 
-        # normales tournées vers l'extérieur (vers le téléphone le plus proche)
-        if not a_normales:
-            pcd.estimate_normals(o3d.geometry.KDTreeSearchParamKNN(20))
-        N = np.asarray(pcd.normals)
-        from scipy.spatial import cKDTree
-        _, ic = cKDTree(Cr).query(P)
-        flip = np.einsum("ij,ij->i", N, Cr[ic] - P) < 0
-        N[flip] *= -1
-        pcd.normals = o3d.utility.Vector3dVector(N)
-
         self.journal("Construction de la surface fermée…")
         self.avancement(4, 0.3)
-        mesh, dens = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(pcd, depth=depth, scale=1.1, linear_fit=True)
+        tm = surface_volume(P, z_bas + marge, self.q["finesse"], self.journal)
         self.verifier()
-        tm = trimesh.Trimesh(np.asarray(mesh.vertices), np.asarray(mesh.triangles), process=True)
-        # coupe à plat au niveau du plateau, fond bouché
-        tm = tm.slice_plane([0, 0, z_bas + marge], [0, 0, 1], cap=True)
-        # on enlève les bulles que Poisson invente loin des points
-        lo, hi = P.min(0), P.max(0)
-        pad = 0.04 * (hi - lo)
-        morceaux = tm.split(only_watertight=False)
-        if len(morceaux):
-            tm = max(morceaux, key=lambda m: len(m.faces))
-        tm.remove_unreferenced_vertices()
         b = tm.bounds
-        if (b[1] > hi + pad * 4).any() or (b[0][:2] < lo[:2] - pad[:2] * 4).any():
-            self.journal("Remarque : la surface déborde un peu du nuage (zone peu photographiée).")
         # pose : base à z = 0, centré
         cx, cy = (b[0][0] + b[1][0]) / 2, (b[0][1] + b[1][1]) / 2
         tm.apply_translation([-cx, -cy, -b[0][2]])
         tm.export(self.chemin("modele_brut.ply"))
+        ouvert = len(trimesh.grouping.group_rows(tm.edges_sorted, require_count=1))
         info = dict(hauteur=float(tm.extents[2]), largeur=float(max(tm.extents[:2])),
-                    etanche=bool(tm.is_watertight), faces=int(len(tm.faces)))
+                    etanche=bool(ouvert == 0), faces=int(len(tm.faces)))
         with open(self.chemin("modele.json"), "w") as f:
             json.dump(info, f)
         self.journal(f"Surface : {info['faces']} triangles, {'fermée' if info['etanche'] else 'NON fermée'}.")

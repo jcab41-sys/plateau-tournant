@@ -11,3 +11,4 @@ mapbox_earcut
 matplotlib
 networkx
 rtree
+scikit-image
