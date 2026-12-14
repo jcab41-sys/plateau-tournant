@@ -476,6 +476,32 @@ class Numerisation:
             a = a * np.sign(a @ h)
         return a, C
 
+    def filtre_silhouettes(self, P, nb_vues=30):
+        """Garde les points qui tombent sur l'objet détouré dans la plupart des photos
+        (enlève les morceaux de tapis ou de plateau inventés autour)."""
+        ims = [im for im in self.rec.images.values() if im.has_pose]
+        ims = sorted(ims, key=lambda im: im.name)[:: max(1, len(ims) // nb_vues)]
+        dedans = np.zeros(len(P), np.int32)
+        vus = np.zeros(len(P), np.int32)
+        for im in ims:
+            f = self.chemin("images_masquees", im.name)
+            if not os.path.exists(f):
+                continue
+            g = cv2.imread(f, cv2.IMREAD_GRAYSCALE)
+            m = cv2.dilate((g > 8).astype(np.uint8), np.ones((15, 15), np.uint8))
+            cam = self.rec.cameras[im.camera_id]
+            cfw = im.cam_from_world() if callable(im.cam_from_world) else im.cam_from_world
+            pc = P @ np.asarray(cfw.rotation.matrix()).T + np.asarray(cfw.translation)
+            devant = pc[:, 2] > 0
+            uv = np.full((len(P), 2), -1.0)
+            uv[devant] = cam.img_from_cam(pc[devant])
+            u, v = np.round(uv[:, 0]).astype(int), np.round(uv[:, 1]).astype(int)
+            ok = devant & (u >= 0) & (v >= 0) & (u < m.shape[1]) & (v < m.shape[0])
+            vus += ok
+            dedans[ok] += m[v[ok], u[ok]]
+        garde = (vus == 0) | (dedans >= 0.8 * vus)
+        return garde
+
     def surface(self, ply):
         import open3d as o3d
         import trimesh
@@ -528,6 +554,11 @@ class Numerisation:
         marge = 0.008 * haut_tot
         garde = np.where(P[:, 2] > z_bas + marge)[0]
         pcd = pcd.select_by_index(garde)
+        # points hors de l'objet (morceaux de tapis inventés autour) : test sur les photos détourées
+        hors = ~self.filtre_silhouettes(np.asarray(pcd.points) @ Rot)
+        if hors.sum():
+            self.journal(f"{hors.sum()} points hors de l'objet retirés.")
+            pcd = pcd.select_by_index(np.where(~hors)[0])
         # plus gros morceau
         lab = np.array(pcd.cluster_dbscan(diag / 60, 8))
         if lab.max() >= 0:
