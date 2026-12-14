@@ -6,7 +6,7 @@ from tkinter import ttk, filedialog, messagebox
 from .plateau import Plateau
 from .moteur import Numerisation, Annule, QUALITES, exporter_stl, chercher_outil, chercher_modele, EXTENSIONS
 
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 ETAPES = ["Préparation des photos", "Détourage de l'objet", "Position des photos",
           "Nuage de points dense", "Surface imprimable"]
 CONSEILS_PASSES = [

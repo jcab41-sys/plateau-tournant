@@ -61,6 +61,8 @@ def boucher_trous(tm):
     return trimesh.Trimesh(np.vstack(sommets), np.vstack(faces), process=True)
 
 
+SEUIL_COUVERTURE = 0.78    # au-delà, les points suffisent (objet avec des motifs)
+
 REGLAGES_SURFACE = dict(lissage_points=1, sigma=1.0, taubin=8, outliers=2.0)
 
 
@@ -78,6 +80,30 @@ def lisser_points(P, passes=2, k=16):
         n = vecs[:, :, 0]                            # normale = plus petite variation
         P = P - np.einsum("ni,ni->n", P - c, n)[:, None] * n
     return P
+
+
+def contour_par_tranche(P, org, pas, dims, marge=3):
+    """Pour chaque tranche de hauteur : enveloppe convexe des points de l'objet, un peu élargie."""
+    ij = np.floor((P - org) / pas).astype(int)
+    masque = np.zeros(dims, bool)
+    dernier = None
+    noyau = np.ones((2 * marge + 1, 2 * marge + 1), np.uint8)
+    for k in range(dims[2]):
+        sel = ij[np.abs(ij[:, 2] - k) <= 2][:, :2]
+        if len(sel) >= 5:
+            h = cv2.convexHull(sel[:, ::-1].astype(np.int32))      # (colonne=y, ligne=x)
+            img = np.zeros((dims[0], dims[1]), np.uint8)
+            cv2.fillConvexPoly(img, h, 1)
+            dernier = cv2.dilate(img, noyau).astype(bool)
+        if dernier is not None:
+            masque[:, :, k] = dernier
+    # tranches du bas sans points : on reprend la première tranche connue
+    premiers = np.where(masque.any((0, 1)))[0]
+    if len(premiers):
+        masque[:, :, : premiers[0]] = masque[:, :, premiers[0]][:, :, None]
+    else:
+        masque[:] = True
+    return masque
 
 
 def peau(plein, origine, pas):
@@ -531,7 +557,7 @@ class Numerisation:
             m = (g > 8).astype(np.uint8)
             m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
             k = max(3, m.shape[1] // 250)                       # le détourage avait été élargi de k pixels
-            m = cv2.erode(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k + 1, k + 1)))
+            m = cv2.erode(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1)))
             cam = self.rec.cameras[im.camera_id]
             cfw = im.cam_from_world() if callable(im.cam_from_world) else im.cam_from_world
             res.append((np.asarray(cfw.rotation.matrix()), np.asarray(cfw.translation), cam, m))
@@ -615,6 +641,27 @@ class Numerisation:
         self.journal("Sculpture de la forme par les silhouettes…")
         plein, org, pas = self.enveloppe(Rot, lo - m, hi + m, z0, n)
         if plein.sum() < 2000:
+            return None
+        # chaque tranche horizontale reste dans le contour des points de l'objet à cette hauteur
+        # (évite une « jupe » quand le détourage a gardé un peu du plateau)
+        plein &= contour_par_tranche(P, org, pas, plein.shape)
+        # les points couvrent-ils bien l'objet ? si oui, ils sont plus précis que la silhouette
+        from scipy.spatial import cKDTree
+        bord = plein & ~ndimage.binary_erosion(plein)
+        cb = org + pas * np.argwhere(bord)
+        if len(cb) > 20000:
+            cb = cb[np.random.default_rng(0).choice(len(cb), 20000, replace=False)]
+        # vrais points mesurés (nuage dense), pas ceux du maillage qui comble les trous
+        reference = P
+        dense_ply = self.chemin("scene_dense.ply")
+        if os.path.exists(dense_ply):
+            pts = np.asarray(o3d.io.read_point_cloud(dense_ply).points)
+            if len(pts) > 1000:
+                reference = pts @ Rot.T
+        d, _ = cKDTree(reference).query(cb)
+        couverture = float(np.mean(d < 6 * pas))
+        self.journal(f"Les points couvrent {couverture * 100:.0f} % de la surface.")
+        if couverture >= SEUIL_COUVERTURE:
             return None
         dense = self.chemin("scene_dense.ply")
         if os.path.exists(dense):
