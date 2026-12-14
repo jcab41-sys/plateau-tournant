@@ -80,6 +80,32 @@ def lisser_points(P, passes=2, k=16):
     return P
 
 
+def peau(plein, origine, pas):
+    """Surface fermée et lissée autour d'un volume de petits cubes."""
+    import trimesh
+    from scipy import ndimage
+    from skimage.measure import marching_cubes
+    v = ndimage.gaussian_filter(np.pad(plein, 3).astype(np.float32), REGLAGES_SURFACE["sigma"])
+    sommets, faces, _, _ = marching_cubes(v, 0.5)
+    sommets = (sommets - 3) * pas + origine
+    tm = trimesh.Trimesh(sommets, faces[:, ::-1], process=True)
+    if tm.volume < 0:
+        tm.invert()
+    # arêtes partagées par plus de 2 triangles (cas rares) : on retire ces triangles, puis on rebouche
+    u, inv, c = np.unique(tm.edges_sorted, axis=0, return_inverse=True, return_counts=True)
+    mauvaises = np.where(c > 2)[0]
+    if len(mauvaises):
+        f_mauv = np.unique(tm.edges_face[np.isin(inv.ravel(), mauvaises)])
+        tm.update_faces(~np.isin(np.arange(len(tm.faces)), f_mauv))
+        tm.remove_unreferenced_vertices()
+        tm = boucher_trous(tm)
+    morceaux = tm.split(only_watertight=False)
+    if len(morceaux) > 1:
+        tm = trimesh.util.concatenate([m for m in morceaux if len(m.faces) >= 0.01 * max(len(x.faces) for x in morceaux)])
+    trimesh.smoothing.filter_taubin(tm, iterations=REGLAGES_SURFACE["taubin"])
+    return tm
+
+
 def surface_volume(P, z0, finesse, journal=print):
     """Surface fermée à partir des points : on les épaissit dans une grille de cubes,
     on bouche l'intérieur et le dessous, on ramène l'épaisseur, puis on reconstruit la peau.
@@ -119,25 +145,13 @@ def surface_volume(P, z0, finesse, journal=print):
         tailles = ndimage.sum(plein, lab, range(1, n + 1))
         plein = np.isin(lab, 1 + np.where(tailles >= 0.05 * tailles.max())[0])
     journal(f"Volume : grille de {dims[0]} x {dims[1]} x {dims[2]} cubes, {n} morceau(x).")
-    v = ndimage.gaussian_filter(np.pad(plein, 3).astype(np.float32), REGLAGES_SURFACE["sigma"])
-    sommets, faces, _, _ = marching_cubes(v, 0.5)
-    sommets = (sommets - 3) * pas + origine
-    tm = trimesh.Trimesh(sommets, faces[:, ::-1], process=True)
-    if tm.volume < 0:
-        tm.invert()
-    # arêtes partagées par plus de 2 triangles (cas rares) : on retire ces triangles, puis on rebouche
-    u, inv, c = np.unique(tm.edges_sorted, axis=0, return_inverse=True, return_counts=True)
-    mauvaises = np.where(c > 2)[0]
-    if len(mauvaises):
-        f_mauv = np.unique(tm.edges_face[np.isin(inv.ravel(), mauvaises)])
-        tm.update_faces(~np.isin(np.arange(len(tm.faces)), f_mauv))
-        tm.remove_unreferenced_vertices()
-        tm = boucher_trous(tm)
-    morceaux = tm.split(only_watertight=False)
-    if len(morceaux) > 1:
-        tm = trimesh.util.concatenate([m for m in morceaux if len(m.faces) >= 0.01 * max(len(x.faces) for x in morceaux)])
-    trimesh.smoothing.filter_taubin(tm, iterations=REGLAGES_SURFACE["taubin"])
-    return tm
+    return peau(plein, origine, pas)
+
+
+def ndimage_max(a):
+    from scipy import ndimage
+    b = np.where(np.isfinite(a), a, -np.inf)
+    return ndimage.maximum_filter(b, size=3)
 
 
 class Annule(Exception):
@@ -338,10 +352,10 @@ class Numerisation:
                 bouge = cv2.morphologyEx(bouge, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
                 if bouge.mean() > 0.9:      # presque tout bouge : téléphone qui a bougé, on ne s'y fie pas
                     continue
-                # le plateau est sous l'objet : on ignore ce qui bouge plus haut (reflets, fond qui tremble)
+                # le plateau ne dépasse pas le haut de l'objet : on ignore ce qui bouge plus haut
                 ys = np.where(petits[a + j].any(1))[0]
                 if len(ys):
-                    bouge[: int(ys[0] + 0.6 * (ys[-1] - ys[0]))] = 0
+                    bouge[: int(ys[0])] = 0
                 res[a + j] = cv2.dilate(bouge, np.ones((5, 5), np.uint8))
         return res
 
@@ -502,6 +516,119 @@ class Numerisation:
         garde = (vus == 0) | (dedans >= 0.8 * vus)
         return garde
 
+    def vues(self):
+        """Pour chaque photo placée : matrice, position, paramètres de l'objectif, silhouette de l'objet."""
+        if getattr(self, "_vues", None) is not None:
+            return self._vues
+        res = []
+        for im in sorted(self.rec.images.values(), key=lambda im: im.name):
+            if not im.has_pose:
+                continue
+            f = self.chemin("images_masquees", im.name)
+            if not os.path.exists(f):
+                continue
+            g = cv2.imread(f, cv2.IMREAD_GRAYSCALE)
+            m = (g > 8).astype(np.uint8)
+            m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+            k = max(3, m.shape[1] // 250)                       # le détourage avait été élargi de k pixels
+            m = cv2.erode(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k + 1, k + 1)))
+            cam = self.rec.cameras[im.camera_id]
+            cfw = im.cam_from_world() if callable(im.cam_from_world) else im.cam_from_world
+            res.append((np.asarray(cfw.rotation.matrix()), np.asarray(cfw.translation), cam, m))
+        self._vues = res
+        return res
+
+    def enveloppe(self, Rot, lo, hi, z0, n=220):
+        """Sculpture par les silhouettes : on garde chaque petit cube qui tombe dans le contour
+        de l'objet sur (presque) toutes les photos. Ne dépend pas des motifs de l'objet."""
+        lo = np.array([lo[0], lo[1], z0]); hi = np.array(hi, float)
+        pas = float((hi - lo).max()) / n
+        dims = np.ceil((hi - lo) / pas).astype(int) + 1
+        ax = [lo[i] + pas * np.arange(dims[i]) for i in range(3)]
+        X, Y, Z = np.meshgrid(*ax, indexing="ij")
+        G = np.stack([X.ravel(), Y.ravel(), Z.ravel()], 1)
+        Go = G @ Rot                                             # repère du calcul
+        dedans = np.zeros(len(G), np.int16)
+        vus = np.zeros(len(G), np.int16)
+        for R, t, cam, m in self.vues():
+            self.verifier()
+            pc = Go @ R.T + t
+            devant = pc[:, 2] > 1e-6
+            uv = np.full((len(G), 2), -1.0)
+            uv[devant] = cam.img_from_cam(pc[devant])
+            u, v = np.round(uv[:, 0]).astype(int), np.round(uv[:, 1]).astype(int)
+            ok = devant & (u >= 0) & (v >= 0) & (u < m.shape[1]) & (v < m.shape[0])
+            vus += ok
+            dedans[ok] += m[v[ok], u[ok]]
+        nv = max(len(self.vues()), 1)
+        plein = (vus >= 0.3 * nv) & (dedans >= 0.9 * vus)
+        return plein.reshape(dims), lo, pas
+
+    def creuser(self, plein, lo, pas, Rot, Pd, Nd, tol=4):
+        """Creuse dans la silhouette les creux que le calcul par points voit nettement
+        (écran en retrait, intérieur d'une anse…) : un cube situé devant une surface vue
+        par plusieurs photos est forcément vide."""
+        idx = np.argwhere(plein)
+        G = (lo + pas * idx) @ Rot                               # repère du calcul
+        votes = np.zeros(len(G), np.int16)
+        valides = np.zeros(len(G), np.int16)
+        ech = 4
+        for R, t, cam, m in self.vues():
+            self.verifier()
+            C = -R.T @ t
+            face = np.einsum("ij,ij->i", Nd, C - Pd) > 0          # points tournés vers cette photo
+            pc = Pd[face] @ R.T + t
+            pc = pc[pc[:, 2] > 1e-6]
+            uv = cam.img_from_cam(pc) / ech
+            h, w = m.shape[0] // ech, m.shape[1] // ech
+            u, v = uv[:, 0].astype(int), uv[:, 1].astype(int)
+            ok = (u >= 0) & (v >= 0) & (u < w) & (v < h)
+            zb = np.full(h * w, np.inf)
+            np.minimum.at(zb, v[ok] * w + u[ok], pc[ok, 2])
+            # profondeur la plus proche autour (comble les petits manques entre points)
+            zb = -ndimage_max(-zb.reshape(h, w))
+            gc = G @ R.T + t
+            dv = gc[:, 2] > 1e-6
+            uvg = np.full((len(G), 2), -1.0)
+            uvg[dv] = cam.img_from_cam(gc[dv]) / ech
+            ug, vg = uvg[:, 0].astype(int), uvg[:, 1].astype(int)
+            okg = dv & (ug >= 0) & (vg >= 0) & (ug < w) & (vg < h)
+            z = np.full(len(G), np.inf)
+            z[okg] = zb[vg[okg], ug[okg]]
+            val = okg & np.isfinite(z)
+            valides += val
+            votes[val] += (gc[val, 2] < z[val] - tol * pas)
+        creux = (votes >= 3) & (votes >= 0.5 * valides)
+        out = plein.copy()
+        out[tuple(idx[creux].T)] = False
+        return out
+
+    def surface_silhouette(self, P, Rot, z0):
+        """Forme sculptée par les silhouettes, puis creusée là où les points voient un creux."""
+        import open3d as o3d
+        from scipy import ndimage
+        if len(self.vues()) < 12:
+            return None
+        lo, hi = P.min(0), P.max(0)
+        m = 0.12 * (hi - lo)
+        n = min(self.q["finesse"], 240)
+        self.journal("Sculpture de la forme par les silhouettes…")
+        plein, org, pas = self.enveloppe(Rot, lo - m, hi + m, z0, n)
+        if plein.sum() < 2000:
+            return None
+        dense = self.chemin("scene_dense.ply")
+        if os.path.exists(dense):
+            pd = o3d.io.read_point_cloud(dense)
+            if pd.has_normals() and len(pd.points) > 1000:
+                self.journal("Creusement des creux vus par les photos…")
+                plein = self.creuser(plein, org, pas, Rot, np.asarray(pd.points), np.asarray(pd.normals), tol=2)
+        lab, k = ndimage.label(plein)
+        if k > 1:
+            tailles = ndimage.sum(plein, lab, range(1, k + 1))
+            plein = lab == (1 + int(np.argmax(tailles)))
+        self.journal(f"Volume : grille de {plein.shape[0]} x {plein.shape[1]} x {plein.shape[2]} cubes.")
+        return peau(plein, org, pas)
+
     def surface(self, ply):
         import open3d as o3d
         import trimesh
@@ -571,7 +698,16 @@ class Numerisation:
 
         self.journal("Construction de la surface fermée…")
         self.avancement(4, 0.3)
-        tm = surface_volume(P, z_bas + marge, self.q["finesse"], self.journal)
+        tm = None
+        try:
+            tm = self.surface_silhouette(P, Rot, z_bas + marge)
+        except Annule:
+            raise
+        except Exception as ex:
+            self.journal(f"Méthode des silhouettes impossible ({ex}).")
+        if tm is None:
+            self.journal("Surface construite à partir des points.")
+            tm = surface_volume(P, z_bas + marge, self.q["finesse"], self.journal)
         self.verifier()
         b = tm.bounds
         # pose : base à z = 0, centré
