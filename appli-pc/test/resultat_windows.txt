@@ -1,21 +1,2 @@
-Test Windows du 2026-12-14 14:40 UTC (objet attendu : 76 x 56 x 100 mm)
-48 photos préparées (1200 x 900 pixels).
-1 passe(s) repérée(s) : 48 photos.
-Détourage fait : l'objet et le plateau occupent 20 % de l'image en moyenne.
-Recherche des points de repère sur chaque photo…
-Comparaison des photos deux à deux…
-Calcul de la position du téléphone pour chaque photo…
-48 photos sur 48 placées, 18502 points de repère.
-Correction de la déformation de l'objectif…
-> InterfaceCOLMAP.exe -i D:\a\plateau-tournant\plateau-tournant\resultat_test\travail\dense -o D:\a\plateau-tournant\plateau-tournant\resultat_test\travail\scene.mvs --image-folder D:\a\plateau-tournant\plateau-tournant\resultat_test\travail\dense\images -w D:\a\plateau-tournant\plateau-tournant\resultat_test\travail
-Calcul du nuage de points dense (c'est l'étape la plus longue)…
-> DensifyPointCloud.exe -i D:\a\plateau-tournant\plateau-tournant\resultat_test\travail\scene.mvs -o D:\a\plateau-tournant\plateau-tournant\resultat_test\travail\scene_dense.mvs -w D:\a\plateau-tournant\plateau-tournant\resultat_test\travail --resolution-level 2 --number-views-fuse 2 --max-threads 0
-Mise à plat sur l'axe du plateau…
-Axe du plateau trouvé (46 paires de photos d'accord).
-Nuage de 705855 points.
-Plateau repéré (105676 points), il est retiré.
-Construction de la surface fermée…
-Volume : grille de 182 x 142 x 228 cubes, 3 morceau(x).
-Surface : 510242 triangles, fermée.
-Terminé en 17.0 min.
-RESULTAT 76.4 x 58.3 x 100.0 mm, ferme=True
+Test Windows du 2026-12-14 15:16 UTC (objet attendu : 76 x 56 x 100 mm)
+pas de journal
